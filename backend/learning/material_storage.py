@@ -1,3 +1,5 @@
+from urllib.parse import quote
+
 from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from storages.backends.s3 import S3Storage
@@ -73,3 +75,23 @@ def delete_uploaded_object(file_key):
         storage.delete(file_key)
     except (BotoCoreError, ClientError) as exc:
         raise StorageOperationError("Could not delete the file from storage.") from exc
+
+
+def create_download_url(file_key, file_type, file_name, disposition):
+    storage = _storage()
+    safe_filename = quote(file_name, safe="")
+    try:
+        return storage.connection.meta.client.generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": storage.bucket_name,
+                "Key": file_key,
+                "ResponseContentType": file_type,
+                "ResponseContentDisposition": (
+                    f"{disposition}; filename*=UTF-8''{safe_filename}"
+                ),
+            },
+            ExpiresIn=settings.AWS_S3_DOWNLOAD_URL_TTL,
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise StorageOperationError("Could not create a file access URL.") from exc

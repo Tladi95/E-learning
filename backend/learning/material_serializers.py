@@ -119,6 +119,30 @@ class AdminMaterialSerializer(serializers.ModelSerializer):
         ]
 
 
+class StudentMaterialSerializer(serializers.ModelSerializer):
+    files = MaterialFileSerializer(many=True, read_only=True)
+    groups = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Material
+        fields = [
+            "id",
+            "title",
+            "description",
+            "kind",
+            "created_at",
+            "files",
+            "groups",
+        ]
+        read_only_fields = fields
+
+    def get_groups(self, instance):
+        return [
+            {"id": relation.group_id, "name": relation.group.name}
+            for relation in instance.student_visible_material_groups
+        ]
+
+
 class MaterialUploadSigningSerializer(serializers.Serializer):
     file_name = serializers.CharField(max_length=1024)
     file_type = serializers.CharField(max_length=255, allow_blank=True, required=False)

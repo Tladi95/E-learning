@@ -70,10 +70,24 @@ Set `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, and
 `AWS_SECRET_ACCESS_KEY` in `backend/.env`. For Cloudflare R2, set
 `AWS_S3_ENDPOINT_URL` to the account's R2 endpoint and use
 `AWS_S3_REGION_NAME=auto`; for AWS S3, leave the endpoint blank and use the
-bucket's region. The browser uploads directly to the bucket, so configure its
-CORS policy to allow `POST` requests from `http://localhost:5173` and
+bucket's region. Set `AWS_S3_DOWNLOAD_URL_TTL` to control the short lifetime
+(in seconds, 300 by default) of preview and download links. The browser uploads
+directly to the bucket, so configure its CORS policy to allow `POST` requests
+from `http://localhost:5173` and
 `http://127.0.0.1:5173`, with the `Content-Type` request header. The example
 environment file includes the storage settings.
+
+### Student learning dashboard
+
+Active students can view their assigned groups and filter the newest-first,
+duplicate-free material list at `/student`. The detail page
+`/student/materials/<id>` previews videos, PDFs, and images and offers a
+download for every file. The API is under `/api/learning/student/`; material
+lists, details, previews, and download-link requests all enforce the student's
+current group membership server-side. Preview and download links are short-lived;
+downloads use an attachment `Content-Disposition`. The dashboard refreshes its
+group and material data every 10 seconds and when it regains focus, so removed
+group materials are removed promptly.
 
 ### Admin group management
 

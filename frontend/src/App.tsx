@@ -13,6 +13,7 @@ import {
   Routes,
   useLocation,
   useNavigate,
+  useParams,
   useSearchParams,
 } from 'react-router-dom'
 import { useAuth } from './auth/useAuth'
@@ -2691,6 +2692,417 @@ function SuperAdminChangeConfirmPage() {
   )
 }
 
+function StudentNavigation({ onSignOut }: { onSignOut: () => void }) {
+  return (
+    <nav className="student-navigation" aria-label="Student navigation">
+      <Link className="text-button" to="/student">My dashboard</Link>
+      <button className="text-button" onClick={onSignOut} type="button">
+        Sign out
+      </button>
+    </nav>
+  )
+}
+
+function StudentDashboardPage() {
+  const { logout, user } = useAuth()
+  const [groups, setGroups] = useState<StudentGroupOption[]>([])
+  const [materials, setMaterials] = useState<LearningMaterial[]>([])
+  const [selectedGroup, setSelectedGroup] = useState<number | 'all'>('all')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    let checking = false
+
+    const refreshDashboard = async () => {
+      if (checking) return
+      checking = true
+      try {
+        const availableGroups = await resourceRequest<StudentGroupOption[]>(
+          'learning/student/groups/',
+        )
+        if (!active) return
+        setGroups(availableGroups)
+        if (
+          selectedGroup !== 'all' &&
+          !availableGroups.some((group) => group.id === selectedGroup)
+        ) {
+          setLoading(true)
+          setMaterials([])
+          setSelectedGroup('all')
+          return
+        }
+        const filter =
+          selectedGroup === 'all' ? '' : `?group=${selectedGroup}`
+        const availableMaterials = await resourceRequest<LearningMaterial[]>(
+          `learning/student/materials/${filter}`,
+        )
+        if (active) {
+          setMaterials(availableMaterials)
+          setError('')
+        }
+      } catch (caught) {
+        if (active) {
+          setGroups([])
+          setMaterials([])
+          setError(
+            caught instanceof Error
+              ? caught.message
+              : 'Could not load your learning materials.',
+          )
+        }
+      } finally {
+        checking = false
+        if (active) setLoading(false)
+      }
+    }
+
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void refreshDashboard()
+    }
+    void refreshDashboard()
+    const timer = window.setInterval(() => void refreshDashboard(), 10_000)
+    window.addEventListener('focus', refreshWhenVisible)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+    }
+  }, [selectedGroup])
+
+  async function signOut() {
+    try {
+      await logout()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not sign out.')
+    }
+  }
+
+  return (
+    <main className="dashboard-page">
+      <header className="dashboard-header">
+        <Brand />
+        <StudentNavigation onSignOut={signOut} />
+      </header>
+      <section className="student-dashboard-content">
+        <div className="groups-heading">
+          <span className="eyebrow">YOUR LEARNING SPACE</span>
+          <h1>Welcome{user?.name ? `, ${user.name}` : ''}</h1>
+          <p>Explore the latest materials shared with your groups.</p>
+        </div>
+        <section className="student-dashboard-tools" aria-label="Group filter">
+          <div className="student-dashboard-groups">
+            <h2>Your groups</h2>
+            {groups.length > 0 ? (
+              <ul className="student-group-tags">
+                {groups.map((group) => (
+                  <li className="material-group-tag" key={group.id}>{group.name}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="student-dashboard-muted">You have not been assigned to a group yet.</p>
+            )}
+          </div>
+          <label className="student-material-filter" htmlFor="student-group-filter">
+            <span>Show materials from</span>
+            <select
+              id="student-group-filter"
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setLoading(true)
+                setMaterials([])
+                setSelectedGroup(value === 'all' ? 'all' : Number(value))
+              }}
+              value={selectedGroup}
+            >
+              <option value="all">All groups</option>
+              {groups.map((group) => (
+                <option key={group.id} value={group.id}>{group.name}</option>
+              ))}
+            </select>
+          </label>
+        </section>
+        {error && <Message>{error}</Message>}
+        <div className="group-list-heading student-material-list-heading">
+          <h2>Learning materials</h2>
+          {!loading && (
+            <span>{materials.length} {materials.length === 1 ? 'material' : 'materials'}</span>
+          )}
+        </div>
+        {loading ? (
+          <p className="groups-empty" role="status">Loading your materials…</p>
+        ) : materials.length === 0 ? (
+          <p className="groups-empty">
+            {groups.length === 0
+              ? 'Once an administrator assigns you to a group, shared materials will appear here.'
+              : 'No materials have been shared with this group yet.'}
+          </p>
+        ) : (
+          <div className="student-material-list">
+            {materials.map((material) => (
+              <article className="student-material-card" key={material.id}>
+                <div className="student-material-card-heading">
+                  <span className="material-kind">{materialKindLabel(material.kind)}</span>
+                  <time dateTime={material.created_at}>
+                    {new Date(material.created_at).toLocaleDateString()}
+                  </time>
+                </div>
+                <h3>{material.title}</h3>
+                <p>{material.description || 'No description provided.'}</p>
+                <ul className="student-group-tags" aria-label="Shared with groups">
+                  {material.groups.map((group) => (
+                    <li className="material-group-tag" key={group.id}>{group.name}</li>
+                  ))}
+                </ul>
+                <Link
+                  className="secondary-button button-link student-material-open"
+                  to={`/student/materials/${material.id}`}
+                >
+                  View material
+                </Link>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </main>
+  )
+}
+
+type PreviewUrl = {
+  url: string
+  expiresAt: number
+}
+
+function previewKind(file: MaterialFile): 'video' | 'pdf' | 'image' | null {
+  if (file.file_type.startsWith('video/')) return 'video'
+  if (file.file_type === 'application/pdf') return 'pdf'
+  if (file.file_type.startsWith('image/')) return 'image'
+  return null
+}
+
+function StudentMaterialDetailPage() {
+  const { materialId = '' } = useParams()
+  const { logout } = useAuth()
+  const [material, setMaterial] = useState<LearningMaterial | null>(null)
+  const [previewUrls, setPreviewUrls] = useState<Record<number, PreviewUrl>>({})
+  const previewUrlsRef = useRef<Record<number, PreviewUrl>>({})
+  const [loading, setLoading] = useState(true)
+  const [downloadingFileId, setDownloadingFileId] = useState<number | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    let checking = false
+
+    const refreshMaterial = async () => {
+      if (checking) return
+      checking = true
+      try {
+        const latestMaterial = await resourceRequest<LearningMaterial>(
+          `learning/student/materials/${encodeURIComponent(materialId)}/`,
+        )
+        if (!active) return
+        setMaterial(latestMaterial)
+        const availableIds = new Set(latestMaterial.files.map((file) => file.id))
+        const currentUrls = Object.fromEntries(
+          Object.entries(previewUrlsRef.current).filter(([id]) =>
+            availableIds.has(Number(id)),
+          ),
+        )
+        const previewsToSign = latestMaterial.files.filter((file) => {
+          if (!previewKind(file)) return false
+          const current = currentUrls[file.id]
+          return !current || current.expiresAt < Date.now() + 30_000
+        })
+        const newUrls = await Promise.all(
+          previewsToSign.map(async (file) => {
+            const result = await resourceRequest<{ url: string; expires_in: number }>(
+              `learning/student/materials/${latestMaterial.id}/files/${file.id}/preview/`,
+            )
+            return [
+              file.id,
+              {
+                url: result.url,
+                expiresAt: Date.now() + result.expires_in * 1000,
+              },
+            ] as const
+          }),
+        )
+        if (!active) return
+        const nextUrls = {
+          ...currentUrls,
+          ...Object.fromEntries(newUrls),
+        }
+        previewUrlsRef.current = nextUrls
+        setPreviewUrls(nextUrls)
+        setError('')
+      } catch (caught) {
+        if (active) {
+          if (caught instanceof ApiError && [403, 404].includes(caught.status)) {
+            setMaterial(null)
+            previewUrlsRef.current = {}
+            setPreviewUrls({})
+            setError('This material is no longer available to your account.')
+          } else {
+            setError(
+              caught instanceof Error
+                ? caught.message
+                : 'Could not load this material.',
+            )
+          }
+        }
+      } finally {
+        checking = false
+        if (active) setLoading(false)
+      }
+    }
+
+    void refreshMaterial()
+    const timer = window.setInterval(() => void refreshMaterial(), 10_000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [materialId])
+
+  async function downloadFile(file: MaterialFile) {
+    setDownloadingFileId(file.id)
+    setError('')
+    try {
+      const result = await resourceRequest<{ url: string; expires_in: number }>(
+        `learning/student/materials/${material?.id}/files/${file.id}/download/`,
+      )
+      window.location.assign(result.url)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not download this file.')
+    } finally {
+      setDownloadingFileId(null)
+    }
+  }
+
+  async function signOut() {
+    try {
+      await logout()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not sign out.')
+    }
+  }
+
+  return (
+    <main className="dashboard-page">
+      <header className="dashboard-header">
+        <Brand />
+        <StudentNavigation onSignOut={signOut} />
+      </header>
+      <section className="student-dashboard-content student-material-detail-content">
+        <Link className="student-back-link" to="/student">← Back to my materials</Link>
+        {loading ? (
+          <p className="groups-empty" role="status">Loading material…</p>
+        ) : error && !material ? (
+          <Message>{error}</Message>
+        ) : material ? (
+          <>
+            <div className="student-material-detail-heading">
+              <span className="material-kind">{materialKindLabel(material.kind)}</span>
+              <h1>{material.title}</h1>
+              <time dateTime={material.created_at}>
+                {new Date(material.created_at).toLocaleDateString()}
+              </time>
+              <p>{material.description || 'No description provided.'}</p>
+              <ul className="student-group-tags" aria-label="Shared with groups">
+                {material.groups.map((group) => (
+                  <li className="material-group-tag" key={group.id}>{group.name}</li>
+                ))}
+              </ul>
+            </div>
+            {error && <Message>{error}</Message>}
+            <section className="student-detail-files" aria-label="Material files">
+              {material.files.length === 0 ? (
+                <p className="groups-empty">No files are currently attached.</p>
+              ) : material.files.map((file) => {
+                const kind = previewKind(file)
+                const previewUrl = previewUrls[file.id]?.url
+                return (
+                  <article className="student-detail-file" key={file.id}>
+                    <div className="student-detail-file-heading">
+                      <div>
+                        <h2>{file.file_name}</h2>
+                        <span>{formatFileSize(file.size_bytes)}</span>
+                      </div>
+                      <button
+                        className="primary-button compact-button"
+                        disabled={downloadingFileId === file.id}
+                        onClick={() => void downloadFile(file)}
+                        type="button"
+                      >
+                        {downloadingFileId === file.id ? 'Preparing…' : 'Download'}
+                      </button>
+                    </div>
+                    {kind === 'video' && (
+                      previewUrl ? (
+                        <video
+                          aria-label={`Play ${file.file_name}`}
+                          className="student-file-video"
+                          controls
+                          preload="metadata"
+                          src={previewUrl}
+                        />
+                      ) : (
+                        <p className="student-dashboard-muted" role="status">
+                          Preparing video preview…
+                        </p>
+                      )
+                    )}
+                    {kind === 'pdf' && (
+                      previewUrl ? (
+                        <iframe
+                          className="student-file-pdf"
+                          loading="lazy"
+                          src={previewUrl}
+                          title={`Preview ${file.file_name}`}
+                        />
+                      ) : (
+                        <p className="student-dashboard-muted" role="status">
+                          Preparing document preview…
+                        </p>
+                      )
+                    )}
+                    {kind === 'image' && (
+                      previewUrl ? (
+                        <img
+                          alt={`Preview of ${file.file_name}`}
+                          className="student-file-image"
+                          loading="lazy"
+                          src={previewUrl}
+                        />
+                      ) : (
+                        <p className="student-dashboard-muted" role="status">
+                          Preparing image preview…
+                        </p>
+                      )
+                    )}
+                  </article>
+                )
+              })}
+            </section>
+          </>
+        ) : (
+          <p className="groups-empty">This material is not available.</p>
+        )}
+      </section>
+    </main>
+  )
+}
+
+function StudentMaterialDetailRoute() {
+  const { materialId = '' } = useParams()
+  return <StudentMaterialDetailPage key={materialId} />
+}
+
 function App() {
   return (
     <Routes>
@@ -2762,13 +3174,18 @@ function App() {
         }
       />
       <Route
+        path="/student/materials/:materialId"
+        element={
+          <ProtectedRoute allow={(user) => user.role === 'STUDENT' && user.status === 'ACTIVE'}>
+            <StudentMaterialDetailRoute />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/student"
         element={
           <ProtectedRoute allow={(user) => user.role === 'STUDENT' && user.status === 'ACTIVE'}>
-            <StatusPage
-              heading="Your learning space is ready."
-              detail="Materials shared with your groups will appear here."
-            />
+            <StudentDashboardPage />
           </ProtectedRoute>
         }
       />
