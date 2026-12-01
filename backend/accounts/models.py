@@ -71,7 +71,11 @@ class User(AbstractBaseUser):
 
     @property
     def is_active(self):
-        return self.status == self.Status.ACTIVE
+        return self.status in {
+            self.Status.PENDING_APPROVAL,
+            self.Status.ACTIVE,
+            self.Status.REJECTED,
+        }
 
     def __str__(self):
         return self.email

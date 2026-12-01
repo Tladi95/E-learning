@@ -35,8 +35,25 @@ site is not registered in the URL configuration.
    The command requires `SUPER_ADMIN_NAME`, `SUPER_ADMIN_EMAIL`, and
    `SUPER_ADMIN_PASSWORD` in `backend/.env`; it refuses to create a second
    super admin.
-4. Start the API with `python manage.py runserver`. The development CORS
-   origin defaults to `http://localhost:5173`.
+4. Start the API with `python manage.py runserver`. Development CORS and CSRF
+   trust default to `http://localhost:5173` and `http://127.0.0.1:5173`.
+
+### Authentication email
+
+The authentication API is under `/api/auth/`. It uses Django sessions with
+CSRF-protected requests; the Vite development server proxies `/api/` to Django.
+Student accounts must verify their email before signing in, then wait for
+admin approval. The development email backend can be set to Django's console
+backend to print verification and reset links in the Django terminal. To send
+real messages, configure `EMAIL_BACKEND` as Django's SMTP backend and set
+`EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
+`EMAIL_USE_TLS`, and `DEFAULT_FROM_EMAIL` in `backend/.env`.
+
+Authentication screens include student sign-up, admin/student sign-in, email
+verification and resend, invited-admin acceptance, password reset, and
+account-status routes. The frontend uses the Okuhle Digital logo and blue,
+purple, gold, and magenta palette from the supplied reference website.
+Role-specific API access is checked by DRF permission classes on the server.
 
 ## Frontend setup
 
