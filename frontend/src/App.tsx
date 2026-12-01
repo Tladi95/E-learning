@@ -187,6 +187,7 @@ function AdminNavigation({
         </span>
       </Link>
       <Link className="text-button" to="/admin/groups">Groups</Link>
+      <Link className="text-button" to="/admin/materials">Materials</Link>
       {isSuperAdmin && (
         <>
           <Link className="text-button" to="/admin/admins">Admins</Link>
@@ -859,6 +860,9 @@ function StatusPage({
             <Link className="secondary-button button-link" to="/admin/groups">
               Manage student groups
             </Link>
+            <Link className="secondary-button button-link" to="/admin/materials">
+              Manage learning materials
+            </Link>
           </>
         )}
         {user?.role === 'SUPER_ADMIN' && (
@@ -1105,6 +1109,747 @@ function AdminGroupsPage() {
 type StudentGroupOption = {
   id: number
   name: string
+}
+
+type MaterialFile = {
+  id: number
+  file_name: string
+  file_type: string
+  size_bytes: number
+}
+
+type LearningMaterial = {
+  id: number
+  title: string
+  description: string
+  kind: 'VIDEO' | 'DOCUMENT' | 'ASSIGNMENT' | 'OTHER'
+  created_at: string
+  files: MaterialFile[]
+  groups: StudentGroupOption[]
+}
+
+type MaterialUploadDraft = {
+  file_key: string
+  file_name: string
+  file_type: string
+  size_bytes: number
+}
+
+type SignedMaterialUpload = MaterialUploadDraft & {
+  upload_url: string
+  fields: Record<string, string>
+}
+
+type FileUploadProgress = {
+  fileName: string
+  progress: number
+  status: string
+}
+
+const MATERIAL_FILE_ACCEPT =
+  '.mp4,.mov,.webm,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.jpg,.jpeg,.png,.gif,.webp,.bmp,.tif,.tiff,.zip'
+const MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024 * 1024
+
+function formatFileSize(sizeBytes: number): string {
+  if (sizeBytes < 1024) return `${sizeBytes} B`
+  const units = ['KB', 'MB', 'GB']
+  let size = sizeBytes
+  let unitIndex = -1
+  do {
+    size /= 1024
+    unitIndex += 1
+  } while (size >= 1024 && unitIndex < units.length - 1)
+  return `${size.toFixed(1)} ${units[unitIndex]}`
+}
+
+function uploadToStorage(
+  file: File,
+  signedUpload: SignedMaterialUpload,
+  onProgress: (progress: number) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest()
+    request.open('POST', signedUpload.upload_url)
+    request.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) {
+        onProgress(Math.round((event.loaded / event.total) * 100))
+      }
+    })
+    request.addEventListener('load', () => {
+      if (request.status >= 200 && request.status < 300) {
+        resolve()
+      } else {
+        reject(
+          new Error(
+            `Storage upload failed (${request.status}). Check the S3/R2 bucket CORS settings and try again.`,
+          ),
+        )
+      }
+    })
+    request.addEventListener('error', () => {
+      reject(
+        new Error(
+          'Could not reach file storage. Check the S3/R2 bucket CORS settings and your connection.',
+        ),
+      )
+    })
+    request.addEventListener('abort', () => {
+      reject(new Error('The file upload was cancelled.'))
+    })
+    const formData = new FormData()
+    Object.entries(signedUpload.fields).forEach(([name, value]) => {
+      formData.append(name, value)
+    })
+    formData.append('file', file)
+    request.send(formData)
+  })
+}
+
+function materialKindLabel(kind: LearningMaterial['kind']): string {
+  return {
+    VIDEO: 'Video',
+    DOCUMENT: 'Document',
+    ASSIGNMENT: 'Assignment',
+    OTHER: 'Other',
+  }[kind]
+}
+
+function useMaterialUpload(
+  updateProgress: (index: number, progress: number, status: string) => void,
+) {
+  return async (
+    files: File[],
+    indexOffset = 0,
+  ): Promise<MaterialUploadDraft[]> => {
+    const uploads: MaterialUploadDraft[] = []
+    for (const [index, file] of files.entries()) {
+      const progressIndex = index + indexOffset
+      updateProgress(progressIndex, 0, 'Requesting upload URL')
+      const signedUpload = await resourceRequest<SignedMaterialUpload>(
+        'admin/materials/uploads/sign/',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            file_name: file.name,
+            file_type: file.type,
+            size_bytes: file.size,
+          }),
+        },
+      )
+      updateProgress(progressIndex, 0, 'Uploading')
+      await uploadToStorage(file, signedUpload, (progress) => {
+        updateProgress(progressIndex, progress, 'Uploading')
+      })
+      updateProgress(progressIndex, 100, 'Uploaded')
+      uploads.push({
+        file_key: signedUpload.file_key,
+        file_name: signedUpload.file_name,
+        file_type: signedUpload.file_type,
+        size_bytes: signedUpload.size_bytes,
+      })
+    }
+    return uploads
+  }
+}
+
+function AdminMaterialCard({
+  material,
+  groups,
+  onChanged,
+  report,
+}: {
+  material: LearningMaterial
+  groups: StudentGroupOption[]
+  onChanged: () => Promise<void>
+  report: (message: string, kind?: 'error' | 'success') => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [title, setTitle] = useState(material.title)
+  const [description, setDescription] = useState(material.description)
+  const [selectedGroups, setSelectedGroups] = useState(
+    material.groups.map((group) => group.id),
+  )
+  const [filesToAdd, setFilesToAdd] = useState<File[]>([])
+  const [fileProgress, setFileProgress] = useState<FileUploadProgress[]>([])
+  const [working, setWorking] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const updateProgress = useCallback(
+    (index: number, progress: number, statusText: string) => {
+      setFileProgress((current) =>
+        current.map((item, itemIndex) =>
+          itemIndex === index
+            ? { ...item, progress, status: statusText }
+            : item,
+        ),
+      )
+    },
+    [],
+  )
+  const uploadFiles = useMaterialUpload(updateProgress)
+
+  async function reportAndRefresh(message: string) {
+    try {
+      await onChanged()
+      report(message, 'success')
+    } catch (caught) {
+      report(
+        `${message} The change succeeded, but the list could not be refreshed: ` +
+          (caught instanceof Error ? caught.message : 'unknown error'),
+      )
+    }
+  }
+
+  async function saveMaterial(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setWorking(true)
+    report('')
+    try {
+      await resourceRequest<LearningMaterial>(
+        `admin/materials/${material.id}/`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            title,
+            description,
+            groups: selectedGroups,
+          }),
+        },
+      )
+      setEditing(false)
+      await reportAndRefresh('Material details updated.')
+    } catch (caught) {
+      report(caught instanceof Error ? caught.message : 'Could not update material.')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function addFiles() {
+    if (filesToAdd.length === 0) {
+      report('Choose at least one file to upload.')
+      return
+    }
+    if (filesToAdd.some((file) => file.size > MAX_FILE_SIZE_BYTES)) {
+      report('Each file must be 2 GB or smaller.')
+      return
+    }
+    setWorking(true)
+    report('')
+    setFileProgress(
+      filesToAdd.map((file) => ({
+        fileName: file.name,
+        progress: 0,
+        status: 'Waiting',
+      })),
+    )
+    let attachedFile = false
+    try {
+      for (const [index, file] of filesToAdd.entries()) {
+        const [upload] = await uploadFiles([file], index)
+        await resourceRequest<MaterialFile>(
+          `admin/materials/${material.id}/files/`,
+          {
+            method: 'POST',
+            body: JSON.stringify(upload),
+          },
+        )
+        attachedFile = true
+        updateProgress(index, 100, 'Added')
+      }
+      setFilesToAdd([])
+      if (fileInput.current) fileInput.current.value = ''
+      await reportAndRefresh('Files added to the material.')
+    } catch (caught) {
+      let message = caught instanceof Error ? caught.message : 'Could not add files.'
+      if (attachedFile) {
+        message = `Some files were added before the upload failed. ${message}`
+        try {
+          await onChanged()
+        } catch (refreshError) {
+          message += ` The material list could not be refreshed: ${
+            refreshError instanceof Error ? refreshError.message : 'unknown error'
+          }`
+        }
+      }
+      report(message)
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function removeFile(file: MaterialFile) {
+    if (!window.confirm(`Remove "${file.file_name}" from this material?`)) return
+    setWorking(true)
+    report('')
+    try {
+      await resourceRequest<void>(
+        `admin/materials/${material.id}/files/${file.id}/`,
+        { method: 'DELETE' },
+      )
+      await reportAndRefresh('File removed.')
+    } catch (caught) {
+      report(caught instanceof Error ? caught.message : 'Could not remove file.')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function deleteMaterial() {
+    if (!window.confirm(`Delete "${material.title}" and all its files?`)) return
+    setWorking(true)
+    report('')
+    try {
+      await resourceRequest<void>(`admin/materials/${material.id}/`, {
+        method: 'DELETE',
+      })
+      await reportAndRefresh('Material and its files were deleted.')
+    } catch (caught) {
+      report(caught instanceof Error ? caught.message : 'Could not delete material.')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  return (
+    <article className="material-card" aria-labelledby={`material-title-${material.id}`}>
+      <div className="material-card-heading">
+        <div>
+          <span className="material-kind">{materialKindLabel(material.kind)}</span>
+          <h3 id={`material-title-${material.id}`}>{material.title}</h3>
+          <p>{material.description || 'No description provided.'}</p>
+        </div>
+        <div className="group-actions">
+          <button
+            className="text-button"
+            disabled={working}
+            onClick={() => {
+              setTitle(material.title)
+              setDescription(material.description)
+              setSelectedGroups(material.groups.map((group) => group.id))
+              setEditing((current) => !current)
+            }}
+            type="button"
+          >
+            {editing ? 'Cancel edit' : 'Edit'}
+          </button>
+          <button
+            className="danger-button"
+            disabled={working}
+            onClick={() => void deleteMaterial()}
+            type="button"
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+
+      {editing && (
+        <form className="material-edit-form" onSubmit={saveMaterial}>
+          <label className="form-field" htmlFor={`material-edit-title-${material.id}`}>
+            <span>Title</span>
+            <input
+              id={`material-edit-title-${material.id}`}
+              maxLength={255}
+              onChange={(event) => setTitle(event.target.value)}
+              required
+              value={title}
+            />
+          </label>
+          <label className="form-field" htmlFor={`material-edit-description-${material.id}`}>
+            <span>Description</span>
+            <textarea
+              id={`material-edit-description-${material.id}`}
+              onChange={(event) => setDescription(event.target.value)}
+              rows={3}
+              value={description}
+            />
+          </label>
+          <label className="form-field" htmlFor={`material-edit-groups-${material.id}`}>
+            <span>Groups</span>
+            <select
+              id={`material-edit-groups-${material.id}`}
+              multiple
+              onChange={(event) => setSelectedGroups(selectedGroupIds(event.currentTarget))}
+              size={Math.max(2, Math.min(groups.length, 5))}
+              value={selectedGroups.map(String)}
+            >
+              {groups.map((group) => (
+                <option key={group.id} value={group.id}>{group.name}</option>
+              ))}
+            </select>
+          </label>
+          <button className="primary-button compact-button" disabled={working} type="submit">
+            {working ? 'Saving…' : 'Save changes'}
+          </button>
+        </form>
+      )}
+
+      <div className="material-groups">
+        <strong>Groups</strong>
+        {material.groups.length > 0 ? (
+          material.groups.map((group) => (
+            <span className="material-group-tag" key={group.id}>{group.name}</span>
+          ))
+        ) : (
+          <span className="material-muted">Not assigned to a group</span>
+        )}
+      </div>
+
+      <div className="material-files-section">
+        <h4>Files ({material.files.length})</h4>
+        {material.files.length > 0 ? (
+          <ul className="material-file-list">
+            {material.files.map((file) => (
+              <li key={file.id}>
+                <span>
+                  <strong>{file.file_name}</strong>
+                  <small>{formatFileSize(file.size_bytes)}</small>
+                </span>
+                <button
+                  aria-label={`Remove ${file.file_name}`}
+                  className="danger-button"
+                  disabled={working}
+                  onClick={() => void removeFile(file)}
+                  type="button"
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="material-muted">No files attached.</p>
+        )}
+      </div>
+
+      <div className="material-add-files">
+        <label className="form-field" htmlFor={`material-add-files-${material.id}`}>
+          <span>Add files (up to 2 GB each)</span>
+          <input
+            accept={MATERIAL_FILE_ACCEPT}
+            id={`material-add-files-${material.id}`}
+            multiple
+            onChange={(event) => setFilesToAdd(Array.from(event.currentTarget.files ?? []))}
+            ref={fileInput}
+            type="file"
+          />
+        </label>
+        {filesToAdd.length > 0 && (
+          <button
+            className="secondary-button compact-button"
+            disabled={working}
+            onClick={() => void addFiles()}
+            type="button"
+          >
+            {working ? 'Uploading…' : `Upload ${filesToAdd.length} file${filesToAdd.length === 1 ? '' : 's'}`}
+          </button>
+        )}
+        {fileProgress.length > 0 && (
+          <ul className="material-upload-progress" aria-live="polite">
+            {fileProgress.map((upload, index) => (
+              <li key={`${upload.fileName}-${index}`}>
+                <span>{upload.fileName} · {upload.status}</span>
+                <progress
+                  aria-label={`${upload.fileName} upload progress`}
+                  max={100}
+                  value={upload.progress}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </article>
+  )
+}
+
+function AdminMaterialsPage() {
+  const { logout, user } = useAuth()
+  const pendingApproval = usePendingApprovalCount()
+  const [materials, setMaterials] = useState<LearningMaterial[]>([])
+  const [groups, setGroups] = useState<StudentGroupOption[]>([])
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [kind, setKind] = useState<LearningMaterial['kind']>('DOCUMENT')
+  const [selectedGroups, setSelectedGroups] = useState<number[]>([])
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [fileProgress, setFileProgress] = useState<FileUploadProgress[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const fileInput = useRef<HTMLInputElement>(null)
+  const updateProgress = useCallback(
+    (index: number, progress: number, statusText: string) => {
+      setFileProgress((current) =>
+        current.map((item, itemIndex) =>
+          itemIndex === index
+            ? { ...item, progress, status: statusText }
+            : item,
+        ),
+      )
+    },
+    [],
+  )
+  const uploadFiles = useMaterialUpload(updateProgress)
+
+  const loadMaterials = useCallback(async () => {
+    const [availableMaterials, availableGroups] = await Promise.all([
+      resourceRequest<LearningMaterial[]>('admin/materials/'),
+      resourceRequest<StudentGroupOption[]>('learning/groups/'),
+    ])
+    setMaterials(availableMaterials)
+    setGroups(availableGroups)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    Promise.all([
+      resourceRequest<LearningMaterial[]>('admin/materials/'),
+      resourceRequest<StudentGroupOption[]>('learning/groups/'),
+    ])
+      .then(([availableMaterials, availableGroups]) => {
+        if (active) {
+          setMaterials(availableMaterials)
+          setGroups(availableGroups)
+        }
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setError(caught instanceof Error ? caught.message : 'Could not load materials.')
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  function report(message: string, messageKind: 'error' | 'success' = 'error') {
+    if (messageKind === 'success') {
+      setNotice(message)
+      setError('')
+    } else {
+      setError(message)
+      setNotice('')
+    }
+  }
+
+  async function createMaterial(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (selectedFiles.length === 0) {
+      report('Choose at least one file for the material.')
+      return
+    }
+    if (selectedFiles.some((file) => file.size > MAX_FILE_SIZE_BYTES)) {
+      report('Each file must be 2 GB or smaller.')
+      return
+    }
+    setSaving(true)
+    setFileProgress(
+      selectedFiles.map((file) => ({
+        fileName: file.name,
+        progress: 0,
+        status: 'Waiting',
+      })),
+    )
+    report('')
+    let materialCreated = false
+    try {
+      const uploadedFiles = await uploadFiles(selectedFiles)
+      await resourceRequest<LearningMaterial>('admin/materials/', {
+        method: 'POST',
+        body: JSON.stringify({
+          title,
+          description,
+          kind,
+          groups: selectedGroups,
+          files: uploadedFiles,
+        }),
+      })
+      materialCreated = true
+      setTitle('')
+      setDescription('')
+      setKind('DOCUMENT')
+      setSelectedGroups([])
+      setSelectedFiles([])
+      setFileProgress([])
+      if (fileInput.current) fileInput.current.value = ''
+      report('Material created and assigned.', 'success')
+      try {
+        await loadMaterials()
+      } catch (caught) {
+        report(
+          'Material created, but the list could not be refreshed: ' +
+            (caught instanceof Error ? caught.message : 'unknown error'),
+        )
+      }
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : 'Could not create material.'
+      report(
+        materialCreated
+          ? `Material created, but a follow-up action failed: ${message}`
+          : message,
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function signOut() {
+    try {
+      await logout()
+    } catch (caught) {
+      report(caught instanceof Error ? caught.message : 'Could not sign out.')
+    }
+  }
+
+  return (
+    <main className="dashboard-page">
+      <header className="dashboard-header">
+        <Brand />
+        <AdminNavigation
+          pendingCount={pendingApproval.count}
+          countError={pendingApproval.error}
+          isSuperAdmin={user?.role === 'SUPER_ADMIN'}
+          onSignOut={signOut}
+        />
+      </header>
+      <section className="materials-content">
+        <div className="groups-heading">
+          <span className="eyebrow">ADMIN TOOLS</span>
+          <h1>Learning materials</h1>
+          <p>Upload resources and share them with the student groups that need them.</p>
+        </div>
+        <form className="material-create-form" onSubmit={createMaterial}>
+          <div className="material-form-heading">
+            <h2>Create a material</h2>
+            <p>Files upload directly to secure file storage. Each file may be up to 2 GB.</p>
+          </div>
+          <div className="material-form-fields">
+            <label className="form-field" htmlFor="material-kind">
+              <span>Type</span>
+              <select
+                id="material-kind"
+                onChange={(event) => setKind(event.target.value as LearningMaterial['kind'])}
+                value={kind}
+              >
+                <option value="VIDEO">Video</option>
+                <option value="DOCUMENT">Document</option>
+                <option value="ASSIGNMENT">Assignment</option>
+                <option value="OTHER">Other</option>
+              </select>
+            </label>
+            <label className="form-field" htmlFor="material-title">
+              <span>Title</span>
+              <input
+                id="material-title"
+                maxLength={255}
+                onChange={(event) => setTitle(event.target.value)}
+                required
+                value={title}
+              />
+            </label>
+            <label className="form-field material-description-field" htmlFor="material-description">
+              <span>Description</span>
+              <textarea
+                id="material-description"
+                onChange={(event) => setDescription(event.target.value)}
+                rows={3}
+                value={description}
+              />
+            </label>
+            <label className="form-field material-group-field" htmlFor="material-groups">
+              <span>Assign to groups</span>
+              <select
+                id="material-groups"
+                multiple
+                onChange={(event) => setSelectedGroups(selectedGroupIds(event.currentTarget))}
+                size={Math.max(2, Math.min(groups.length, 5))}
+                value={selectedGroups.map(String)}
+              >
+                {groups.map((group) => (
+                  <option key={group.id} value={group.id}>{group.name}</option>
+                ))}
+              </select>
+              <small>Use Ctrl or Command to select more than one group.</small>
+            </label>
+            <label className="form-field material-file-field" htmlFor="material-files">
+              <span>Files (at least one)</span>
+              <input
+                accept={MATERIAL_FILE_ACCEPT}
+                id="material-files"
+                multiple
+                onChange={(event) => {
+                  const files = Array.from(event.currentTarget.files ?? [])
+                  setSelectedFiles(files)
+                  setFileProgress(
+                    files.map((file) => ({
+                      fileName: file.name,
+                      progress: 0,
+                      status:
+                        file.size > MAX_FILE_SIZE_BYTES
+                          ? 'Over 2 GB limit'
+                          : 'Waiting',
+                    })),
+                  )
+                  if (files.some((file) => file.size > MAX_FILE_SIZE_BYTES)) {
+                    report('Each file must be 2 GB or smaller.')
+                  }
+                }}
+                ref={fileInput}
+                required={selectedFiles.length === 0}
+                type="file"
+              />
+            </label>
+          </div>
+          {fileProgress.length > 0 && (
+            <ul className="material-upload-progress" aria-live="polite">
+              {fileProgress.map((upload, index) => (
+                <li key={`${upload.fileName}-${index}`}>
+                  <span>{upload.fileName} ({formatFileSize(selectedFiles[index]?.size ?? 0)}) · {upload.status}</span>
+                  <progress
+                    aria-label={`${upload.fileName} upload progress`}
+                    max={100}
+                    value={upload.progress}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+          {error && <Message>{error}</Message>}
+          {notice && <Message kind="success">{notice}</Message>}
+          <button className="primary-button" disabled={saving} type="submit">
+            {saving ? 'Uploading and saving…' : 'Create material'}
+          </button>
+        </form>
+
+        <div className="group-list-heading material-list-heading">
+          <h2>All materials</h2>
+          <span>{materials.length} {materials.length === 1 ? 'material' : 'materials'}</span>
+        </div>
+        {loading ? (
+          <p className="groups-empty" role="status">Loading materials…</p>
+        ) : materials.length === 0 ? (
+          <p className="groups-empty">No materials yet. Create your first material above.</p>
+        ) : (
+          <div className="material-list">
+            {materials.map((material) => (
+              <AdminMaterialCard
+                groups={groups}
+                key={material.id}
+                material={material}
+                onChanged={loadMaterials}
+                report={report}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+    </main>
+  )
 }
 
 type AdminStudent = {
@@ -1973,6 +2718,14 @@ function App() {
         element={
           <ProtectedRoute allow={(user) => user.role === 'SUPER_ADMIN' || user.role === 'ADMIN'}>
             <AdminGroupsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/materials"
+        element={
+          <ProtectedRoute allow={(user) => user.role === 'SUPER_ADMIN' || user.role === 'ADMIN'}>
+            <AdminMaterialsPage />
           </ProtectedRoute>
         }
       />

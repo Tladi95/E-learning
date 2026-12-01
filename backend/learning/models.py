@@ -58,7 +58,7 @@ class MaterialFile(models.Model):
         on_delete=models.CASCADE,
         related_name="files",
     )
-    file_key = models.CharField(max_length=1024)
+    file_key = models.CharField(max_length=1024, unique=True)
     file_name = models.CharField(max_length=255)
     file_type = models.CharField(max_length=255)
     size_bytes = models.PositiveBigIntegerField()

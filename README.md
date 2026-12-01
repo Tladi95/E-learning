@@ -55,6 +55,26 @@ account-status routes. The frontend uses the Okuhle Digital logo and blue,
 purple, gold, and magenta palette from the supplied reference website.
 Role-specific API access is checked by DRF permission classes on the server.
 
+### Learning materials and S3/R2 uploads
+
+Admins can create and manage learning materials at `/admin/materials`. The API
+is mounted at `/api/admin/materials/`; it checks admin permissions on every
+request. Files upload directly from the browser using short-lived presigned
+S3/R2 URLs, with per-file progress, and are limited to 2 GiB. Supported files
+include videos, office documents, PDFs, text files, raster images, and ZIP
+archives. The API verifies the selected file type before signing and checks the
+uploaded object's actual type and size before saving its material record. The
+presigned POST policy enforces the 2 GiB limit in the storage service.
+
+Set `AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, and
+`AWS_SECRET_ACCESS_KEY` in `backend/.env`. For Cloudflare R2, set
+`AWS_S3_ENDPOINT_URL` to the account's R2 endpoint and use
+`AWS_S3_REGION_NAME=auto`; for AWS S3, leave the endpoint blank and use the
+bucket's region. The browser uploads directly to the bucket, so configure its
+CORS policy to allow `POST` requests from `http://localhost:5173` and
+`http://127.0.0.1:5173`, with the `Content-Type` request header. The example
+environment file includes the storage settings.
+
 ### Admin group management
 
 Admins can manage student groups at `/admin/groups`. The JSON API is mounted
