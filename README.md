@@ -38,6 +38,15 @@ site is not registered in the URL configuration.
 4. Start the API with `python manage.py runserver`. Development CORS and CSRF
    trust default to `http://localhost:5173` and `http://127.0.0.1:5173`.
 
+For production, set `DEBUG=False` and configure the public HTTPS origins in
+`ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, and `CSRF_TRUSTED_ORIGINS`. Django
+then enables HTTPS redirection and one-year HSTS by default. If TLS terminates
+at a reverse proxy, set `SECURE_PROXY_SSL_HEADER_ENABLED=True` only when that
+trusted proxy overwrites the incoming `X-Forwarded-Proto` header. Keep the
+default `SECURE_HSTS_INCLUDE_SUBDOMAINS=False` unless every subdomain supports
+HTTPS; enable preload only after confirming the domain meets browser preload
+requirements.
+
 ### Authentication email
 
 The authentication API is under `/api/auth/`. It uses Django sessions with
