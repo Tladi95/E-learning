@@ -1,7 +1,9 @@
-from django.contrib.auth import login, logout
+from django.contrib.auth import login, logout, update_session_auth_hash
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
@@ -11,25 +13,33 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from accounts.models import User
+from accounts.models import PendingSuperAdminChange, User
 from accounts.permissions import IsActiveStudent, IsAdmin, IsSuperAdmin
 from accounts.serializers import (
+    AdminAccountSerializer,
+    AdminInviteSerializer,
     EmailSerializer,
     LoginSerializer,
     PasswordSerializer,
     SignupSerializer,
+    SuperAdminChangeConfirmSerializer,
+    SuperAdminChangeRequestSerializer,
     TokenSerializer,
 )
 from accounts.services import (
+    EmailDeliveryUnavailable,
     hash_email_token,
+    issue_super_admin_change,
     issue_email_token,
     notify_admins_of_pending_student,
-    EmailDeliveryUnavailable,
+    revoke_user_sessions,
+    send_admin_invite_email,
     send_or_raise_unavailable,
     send_password_reset_email,
+    send_super_admin_change_confirmation,
     send_verification_email,
 )
-from learning.models import EmailToken
+from learning.models import AuditLog, EmailToken
 
 
 def user_data(user):
@@ -79,6 +89,210 @@ class SuperAdminAccessView(CsrfProtectedAPIView):
 
     def get(self, request):
         return Response({"user": user_data(request.user)})
+
+
+class SuperAdminAdminsView(CsrfProtectedAPIView):
+    permission_classes = [IsSuperAdmin]
+
+    def get(self, request):
+        admins = User.objects.filter(
+            role=User.Role.ADMIN,
+            status__in=(User.Status.INVITED, User.Status.ACTIVE),
+        ).order_by("name", "email")
+        return Response(AdminAccountSerializer(admins, many=True).data)
+
+    def post(self, request):
+        serializer = AdminInviteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            with transaction.atomic():
+                admin = User.objects.create_user(
+                    email=data["email"],
+                    name=data["name"],
+                    role=User.Role.ADMIN,
+                    status=User.Status.INVITED,
+                    invited_by=request.user,
+                )
+                raw_token = issue_email_token(
+                    admin,
+                    EmailToken.Type.ADMIN_INVITE,
+                )
+                AuditLog.objects.create(
+                    actor=request.user,
+                    action="ADMIN_INVITED",
+                    target_id=str(admin.pk),
+                )
+        except IntegrityError:
+            return Response(
+                {"email": ["An account with this email already exists."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        send_or_raise_unavailable(send_admin_invite_email, admin, raw_token)
+        return Response(
+            AdminAccountSerializer(admin).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ResendAdminInviteView(CsrfProtectedAPIView):
+    permission_classes = [IsSuperAdmin]
+
+    def post(self, request, pk):
+        with transaction.atomic():
+            admin = get_object_or_404(
+                User.objects.select_for_update(),
+                pk=pk,
+                role=User.Role.ADMIN,
+                status=User.Status.INVITED,
+            )
+            raw_token = issue_email_token(admin, EmailToken.Type.ADMIN_INVITE)
+            AuditLog.objects.create(
+                actor=request.user,
+                action="ADMIN_INVITE_RESENT",
+                target_id=str(admin.pk),
+            )
+
+        send_or_raise_unavailable(send_admin_invite_email, admin, raw_token)
+        return Response({"detail": "A new invitation email has been sent."})
+
+
+class RevokeAdminAccessView(CsrfProtectedAPIView):
+    permission_classes = [IsSuperAdmin]
+
+    def delete(self, request, pk):
+        with transaction.atomic():
+            admin = get_object_or_404(
+                User.objects.select_for_update(),
+                pk=pk,
+                role=User.Role.ADMIN,
+                status__in=(User.Status.INVITED, User.Status.ACTIVE),
+            )
+            admin.status = User.Status.REJECTED
+            admin.save(update_fields=["status"])
+            EmailToken.objects.filter(
+                user=admin,
+                type=EmailToken.Type.ADMIN_INVITE,
+                used_at__isnull=True,
+            ).update(used_at=timezone.now())
+            revoke_user_sessions(admin)
+            AuditLog.objects.create(
+                actor=request.user,
+                action="ADMIN_REVOKED",
+                target_id=str(admin.pk),
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SuperAdminChangeRequestView(CsrfProtectedAPIView):
+    permission_classes = [IsSuperAdmin]
+
+    def post(self, request):
+        serializer = SuperAdminChangeRequestSerializer(
+            data=request.data,
+            context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        new_email = data.get("new_email") or None
+        new_password_hash = (
+            make_password(data["new_password"])
+            if data.get("new_password")
+            else ""
+        )
+
+        with transaction.atomic():
+            if new_email and User.objects.filter(
+                email__iexact=new_email
+            ).exclude(pk=request.user.pk).exists():
+                return Response(
+                    {"new_email": ["An account with this email already exists."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            raw_token = issue_super_admin_change(
+                request.user,
+                new_email=new_email,
+                new_password_hash=new_password_hash,
+            )
+
+        recipient = new_email or request.user.email
+        changed_items = []
+        if new_email:
+            changed_items.append("your email address")
+        if new_password_hash:
+            changed_items.append("your password")
+        send_or_raise_unavailable(
+            send_super_admin_change_confirmation,
+            request.user,
+            raw_token,
+            recipient,
+            " and ".join(changed_items),
+        )
+        return Response(
+            {"detail": f"A confirmation link has been sent to {recipient}."}
+        )
+
+
+class SuperAdminChangeConfirmView(CsrfProtectedAPIView):
+    permission_classes = [IsSuperAdmin]
+
+    def post(self, request):
+        serializer = SuperAdminChangeConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        now = timezone.now()
+        with transaction.atomic():
+            pending_change = (
+                PendingSuperAdminChange.objects.select_for_update()
+                .filter(
+                    user=request.user,
+                    token_hash=hash_email_token(serializer.validated_data["token"]),
+                    used_at__isnull=True,
+                    expires_at__gt=now,
+                )
+                .first()
+            )
+            if pending_change is None:
+                return Response(
+                    {"detail": "This confirmation link is invalid or has expired."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            user = get_object_or_404(
+                User.objects.select_for_update(),
+                pk=request.user.pk,
+                role=User.Role.SUPER_ADMIN,
+                status=User.Status.ACTIVE,
+            )
+            if pending_change.new_email and User.objects.filter(
+                email__iexact=pending_change.new_email
+            ).exclude(pk=user.pk).exists():
+                return Response(
+                    {"new_email": ["An account with this email already exists."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            update_fields = []
+            if pending_change.new_email:
+                user.email = pending_change.new_email
+                user.email_verified_at = now
+                update_fields.extend(["email", "email_verified_at"])
+            password_changed = bool(pending_change.new_password_hash)
+            if password_changed:
+                user.password = pending_change.new_password_hash
+                update_fields.append("password")
+            user.save(update_fields=update_fields)
+            pending_change.used_at = now
+            pending_change.save(update_fields=["used_at"])
+
+        if password_changed:
+            update_session_auth_hash(request, user)
+        return Response(
+            {
+                "detail": "Your account changes have been confirmed.",
+                "password_changed": password_changed,
+            }
+        )
 
 
 class StudentAccessView(CsrfProtectedAPIView):
@@ -155,6 +369,11 @@ class LoginView(CsrfProtectedAPIView):
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )
+        if (
+            user.role in {User.Role.SUPER_ADMIN, User.Role.ADMIN}
+            and user.status != User.Status.ACTIVE
+        ):
+            return self.invalid_credentials()
         if user.status == User.Status.INVITED or not user.is_active:
             return self.invalid_credentials()
 

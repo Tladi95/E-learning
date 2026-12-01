@@ -79,3 +79,16 @@ class User(AbstractBaseUser):
 
     def __str__(self):
         return self.email
+
+
+class PendingSuperAdminChange(models.Model):
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="pending_account_changes",
+    )
+    token_hash = models.CharField(max_length=128, unique=True)
+    new_email = models.EmailField(null=True, blank=True)
+    new_password_hash = models.CharField(max_length=128, blank=True)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)

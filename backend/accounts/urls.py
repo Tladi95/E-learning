@@ -12,8 +12,13 @@ from accounts.views import (
     ResendVerificationView,
     SignupView,
     StudentAccessView,
+    SuperAdminAdminsView,
     SuperAdminAccessView,
+    SuperAdminChangeConfirmView,
+    SuperAdminChangeRequestView,
     VerifyEmailView,
+    ResendAdminInviteView,
+    RevokeAdminAccessView,
 )
 
 urlpatterns = [
@@ -21,6 +26,31 @@ urlpatterns = [
     path("me/", MeView.as_view(), name="auth-me"),
     path("admin/", AdminAccessView.as_view(), name="auth-admin"),
     path("super-admin/", SuperAdminAccessView.as_view(), name="auth-super-admin"),
+    path(
+        "super-admin/admins/",
+        SuperAdminAdminsView.as_view(),
+        name="super-admin-admin-list",
+    ),
+    path(
+        "super-admin/admins/<int:pk>/resend/",
+        ResendAdminInviteView.as_view(),
+        name="super-admin-admin-resend",
+    ),
+    path(
+        "super-admin/admins/<int:pk>/",
+        RevokeAdminAccessView.as_view(),
+        name="super-admin-admin-revoke",
+    ),
+    path(
+        "super-admin/account/change-request/",
+        SuperAdminChangeRequestView.as_view(),
+        name="super-admin-change-request",
+    ),
+    path(
+        "super-admin/account/change-confirm/",
+        SuperAdminChangeConfirmView.as_view(),
+        name="super-admin-change-confirm",
+    ),
     path("student/", StudentAccessView.as_view(), name="auth-student"),
     path("login/", LoginView.as_view(), name="auth-login"),
     path("logout/", LogoutView.as_view(), name="auth-logout"),

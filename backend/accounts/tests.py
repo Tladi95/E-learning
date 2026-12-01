@@ -8,18 +8,20 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase, APIRequestFactory
 from django.test import TestCase
 
-from accounts.models import User
+from accounts.models import PendingSuperAdminChange, User
 from accounts.permissions import IsActiveStudent, IsAdmin, IsSuperAdmin
 from accounts.services import issue_email_token
-from learning.models import EmailToken
+from learning.models import AuditLog, EmailToken
 
 AUTH_URL = "/api/auth/"
+SUPER_ADMIN_ADMINS_URL = f"{AUTH_URL}super-admin/admins/"
 
 
 class SuperAdminTests(TestCase):
@@ -347,6 +349,282 @@ class AuthApiTests(APITestCase):
         ]
 
         self.assertEqual([response.status_code for response in responses], [200, 200, 200, 429])
+
+
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+class SuperAdminManagementTests(APITestCase):
+    def setUp(self):
+        self.super_admin = User(
+            email="owner@example.com",
+            name="Site Owner",
+            role=User.Role.SUPER_ADMIN,
+            status=User.Status.ACTIVE,
+            email_verified_at=timezone.now(),
+        )
+        self.super_admin.set_password("current-super-admin-password")
+        self.super_admin.save()
+        self.client.force_login(self.super_admin)
+
+    def create_admin(self, email, status_value=User.Status.ACTIVE):
+        return User.objects.create_user(
+            email=email,
+            name="Managed Admin",
+            password="current-admin-password",
+            role=User.Role.ADMIN,
+            status=status_value,
+        )
+
+    @staticmethod
+    def token_from_email(message):
+        return re.search(r"[?&]token=([A-Za-z0-9_-]+)", message.body).group(1)
+
+    def test_super_admin_invites_admin_with_48_hour_token_and_audit(self):
+        response = self.client.post(
+            SUPER_ADMIN_ADMINS_URL,
+            {"name": "New Admin", "email": "new-admin@example.com"},
+            format="json",
+        )
+
+        invited = User.objects.get(email="new-admin@example.com")
+        token = EmailToken.objects.get(
+            user=invited,
+            type=EmailToken.Type.ADMIN_INVITE,
+        )
+        remaining = token.expires_at - timezone.now()
+        raw_token = self.token_from_email(mail.outbox[0])
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(invited.role, User.Role.ADMIN)
+        self.assertEqual(invited.status, User.Status.INVITED)
+        self.assertEqual(invited.invited_by, self.super_admin)
+        self.assertLessEqual(remaining, timedelta(hours=48))
+        self.assertGreater(remaining, timedelta(hours=47))
+        self.assertNotEqual(token.token_hash, raw_token)
+        self.assertIn("/accept-invite?token=", mail.outbox[0].body)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=self.super_admin,
+                action="ADMIN_INVITED",
+                target_id=str(invited.pk),
+            ).exists()
+        )
+
+    def test_resend_invalidates_old_invite_token_and_audits_both_sends(self):
+        created = self.client.post(
+            SUPER_ADMIN_ADMINS_URL,
+            {"name": "New Admin", "email": "new-admin@example.com"},
+            format="json",
+        )
+        invited_id = created.data["id"]
+        first_token = self.token_from_email(mail.outbox[0])
+
+        resent = self.client.post(f"{SUPER_ADMIN_ADMINS_URL}{invited_id}/resend/")
+        second_token = self.token_from_email(mail.outbox[1])
+        first_acceptance = self.client.post(
+            f"{AUTH_URL}accept-invite/",
+            {"token": first_token, "password": "another-strong-password"},
+            format="json",
+        )
+        second_acceptance = self.client.post(
+            f"{AUTH_URL}accept-invite/",
+            {"token": second_token, "password": "another-strong-password"},
+            format="json",
+        )
+        repeated_acceptance = self.client.post(
+            f"{AUTH_URL}accept-invite/",
+            {"token": second_token, "password": "another-strong-password"},
+            format="json",
+        )
+
+        self.assertEqual(resent.status_code, 200)
+        self.assertNotEqual(first_token, second_token)
+        self.assertEqual(first_acceptance.status_code, 400)
+        self.assertEqual(second_acceptance.status_code, 200)
+        self.assertEqual(repeated_acceptance.status_code, 400)
+        self.assertEqual(
+            set(
+                AuditLog.objects.filter(target_id=str(invited_id)).values_list(
+                    "action",
+                    flat=True,
+                )
+            ),
+            {"ADMIN_INVITED", "ADMIN_INVITE_RESENT"},
+        )
+
+    def test_admin_list_contains_only_invited_and_active_admins(self):
+        active = self.create_admin("active-admin@example.com")
+        invited = self.create_admin(
+            "invited-admin@example.com",
+            User.Status.INVITED,
+        )
+        self.create_admin("revoked-admin@example.com", User.Status.REJECTED)
+
+        response = self.client.get(SUPER_ADMIN_ADMINS_URL)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            {admin["id"] for admin in response.data},
+            {active.pk, invited.pk},
+        )
+        invited_row = next(row for row in response.data if row["id"] == invited.pk)
+        self.assertIsNone(invited_row["last_login"])
+
+    def test_revoke_marks_admin_rejected_ends_sessions_and_audits(self):
+        admin = self.create_admin("active-admin@example.com")
+        admin_client = APIClient()
+        admin_client.force_login(admin)
+        self.assertEqual(admin_client.get(f"{AUTH_URL}admin/").status_code, 200)
+
+        self_revoke = self.client.delete(
+            f"{SUPER_ADMIN_ADMINS_URL}{self.super_admin.pk}/"
+        )
+        response = self.client.delete(f"{SUPER_ADMIN_ADMINS_URL}{admin.pk}/")
+        admin.refresh_from_db()
+
+        self.assertEqual(self_revoke.status_code, 404)
+        self.assertEqual(self.super_admin.role, User.Role.SUPER_ADMIN)
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(admin.status, User.Status.REJECTED)
+        self.assertEqual(admin_client.get(f"{AUTH_URL}admin/").status_code, 403)
+        login_attempt = self.client.post(
+            f"{AUTH_URL}login/",
+            {
+                "email": admin.email,
+                "password": "current-admin-password",
+                "account_type": "ADMIN",
+            },
+            format="json",
+        )
+        self.assertEqual(login_attempt.status_code, 401)
+        self.assertFalse(
+            any(
+                session.get_decoded().get("_auth_user_id") == str(admin.pk)
+                for session in Session.objects.filter(
+                    expire_date__gt=timezone.now()
+                )
+            )
+        )
+        self.assertTrue(
+            AuditLog.objects.filter(
+                actor=self.super_admin,
+                action="ADMIN_REVOKED",
+                target_id=str(admin.pk),
+            ).exists()
+        )
+
+    def test_regular_admin_cannot_manage_admins_or_super_admin_settings(self):
+        admin = self.create_admin("regular-admin@example.com")
+        self.client.force_login(admin)
+
+        listed = self.client.get(SUPER_ADMIN_ADMINS_URL)
+        invited = self.client.post(
+            SUPER_ADMIN_ADMINS_URL,
+            {"name": "Blocked", "email": "blocked@example.com"},
+            format="json",
+        )
+        revoked = self.client.delete(f"{SUPER_ADMIN_ADMINS_URL}{admin.pk}/")
+        changed = self.client.post(
+            f"{AUTH_URL}super-admin/account/change-request/",
+            {
+                "current_password": "current-admin-password",
+                "new_email": "owner-new@example.com",
+            },
+            format="json",
+        )
+
+        self.assertEqual(
+            [
+                listed.status_code,
+                invited.status_code,
+                revoked.status_code,
+                changed.status_code,
+            ],
+            [403, 403, 403, 403],
+        )
+        self.assertFalse(User.objects.filter(email="blocked@example.com").exists())
+
+    def test_super_admin_email_change_requires_password_and_email_confirmation(self):
+        request_url = f"{AUTH_URL}super-admin/account/change-request/"
+        wrong_password = self.client.post(
+            request_url,
+            {
+                "current_password": "wrong-password",
+                "new_email": "new-owner@example.com",
+            },
+            format="json",
+        )
+        requested = self.client.post(
+            request_url,
+            {
+                "current_password": "current-super-admin-password",
+                "new_email": "new-owner@example.com",
+            },
+            format="json",
+        )
+
+        self.assertEqual(wrong_password.status_code, 400)
+        self.assertEqual(requested.status_code, 200)
+        self.assertEqual(mail.outbox[0].to, ["new-owner@example.com"])
+        self.super_admin.refresh_from_db()
+        self.assertEqual(self.super_admin.email, "owner@example.com")
+        pending_change = PendingSuperAdminChange.objects.get(user=self.super_admin)
+        token = self.token_from_email(mail.outbox[0])
+        confirmed = self.client.post(
+            f"{AUTH_URL}super-admin/account/change-confirm/",
+            {"token": token},
+            format="json",
+        )
+        repeated = self.client.post(
+            f"{AUTH_URL}super-admin/account/change-confirm/",
+            {"token": token},
+            format="json",
+        )
+        self.super_admin.refresh_from_db()
+        pending_change.refresh_from_db()
+
+        self.assertEqual(confirmed.status_code, 200)
+        self.assertEqual(repeated.status_code, 400)
+        self.assertEqual(self.super_admin.email, "new-owner@example.com")
+        self.assertIsNotNone(self.super_admin.email_verified_at)
+        self.assertIsNotNone(pending_change.used_at)
+
+    def test_super_admin_password_change_stores_hash_and_ends_other_sessions(self):
+        other_client = APIClient()
+        other_client.force_login(self.super_admin)
+        requested = self.client.post(
+            f"{AUTH_URL}super-admin/account/change-request/",
+            {
+                "current_password": "current-super-admin-password",
+                "new_password": "another-strong-password",
+            },
+            format="json",
+        )
+        pending_change = PendingSuperAdminChange.objects.get(user=self.super_admin)
+        token = self.token_from_email(mail.outbox[0])
+        self.assertEqual(requested.status_code, 200)
+        self.assertEqual(mail.outbox[0].to, ["owner@example.com"])
+        self.assertTrue(pending_change.new_password_hash.startswith("argon2$"))
+        self.assertTrue(
+            self.super_admin.check_password("current-super-admin-password")
+        )
+
+        confirmed = self.client.post(
+            f"{AUTH_URL}super-admin/account/change-confirm/",
+            {"token": token},
+            format="json",
+        )
+        self.super_admin.refresh_from_db()
+
+        self.assertEqual(confirmed.status_code, 200)
+        self.assertTrue(confirmed.data["password_changed"])
+        self.assertTrue(self.super_admin.check_password("another-strong-password"))
+        self.assertEqual(
+            self.client.get(f"{AUTH_URL}me/").data["user"]["email"],
+            "owner@example.com",
+        )
+        self.assertEqual(
+            other_client.get(f"{AUTH_URL}super-admin/").status_code,
+            403,
+        )
 
 
 class PermissionTests(TestCase):

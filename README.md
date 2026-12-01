@@ -72,6 +72,17 @@ student their assigned group names by email. The admin navigation badge shows
 the number of verified students awaiting approval. Students on `/waiting`
 recheck their approval status every 15 seconds.
 
+### Super-admin controls
+
+Only the active super admin can use `/admin/admins` to invite admins, resend
+48-hour single-use invitations, or revoke access. Revocation marks the account
+as rejected and ends its sessions; admin-created materials are retained.
+Invitations and revocations are recorded in `AuditLog`. The super admin can
+change their email or password from `/admin/settings`; the current password is
+required, and the change is applied only after confirming the emailed link.
+Email changes are confirmed at the new address, while password-only changes
+are confirmed at the current address.
+
 ## Frontend setup
 
 ```powershell

@@ -11,6 +11,7 @@ class IsSuperAdmin(BasePermission):
             and user.is_authenticated
             and user.is_active
             and user.role == User.Role.SUPER_ADMIN
+            and user.status == User.Status.ACTIVE
         )
 
 
@@ -22,6 +23,7 @@ class IsAdmin(BasePermission):
             and user.is_authenticated
             and user.is_active
             and user.role in {User.Role.SUPER_ADMIN, User.Role.ADMIN}
+            and user.status == User.Status.ACTIVE
         )
 
 

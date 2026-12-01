@@ -162,10 +162,12 @@ function usePendingApprovalCount(enabled = true) {
 function AdminNavigation({
   pendingCount,
   countError,
+  isSuperAdmin,
   onSignOut,
 }: {
   pendingCount: number | null
   countError: string
+  isSuperAdmin: boolean
   onSignOut: () => void
 }) {
   return (
@@ -185,6 +187,12 @@ function AdminNavigation({
         </span>
       </Link>
       <Link className="text-button" to="/admin/groups">Groups</Link>
+      {isSuperAdmin && (
+        <>
+          <Link className="text-button" to="/admin/admins">Admins</Link>
+          <Link className="text-button" to="/admin/settings">My account</Link>
+        </>
+      )}
       <button className="text-button" type="button" onClick={onSignOut}>Sign out</button>
       {countError && <span className="admin-count-error" role="status">{countError}</span>}
     </nav>
@@ -226,7 +234,13 @@ function ProtectedRoute({
   const location = useLocation()
   if (loading) return <LoadingPage />
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: `${location.pathname}${location.search}` }}
+      />
+    )
   }
   if (!allow(user)) return <Navigate to={destinationFor(user)} replace />
   return <>{children}</>
@@ -239,6 +253,7 @@ function LoginPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const { setUser, authError } = useAuth()
+  const location = useLocation()
   const navigate = useNavigate()
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -253,7 +268,14 @@ function LoginPage() {
       })
       setUser(result.user)
       sessionStorage.removeItem('verificationEmail')
-      navigate(destinationFor(result.user), { replace: true })
+      const requestedPath = (
+        location.state as { from?: string } | null
+      )?.from
+      const destination =
+        requestedPath?.startsWith('/') && !requestedPath.startsWith('//')
+          ? requestedPath
+          : destinationFor(result.user)
+      navigate(destination, { replace: true })
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === 'email_not_verified') {
         sessionStorage.setItem('verificationEmail', email)
@@ -814,6 +836,7 @@ function StatusPage({
           <AdminNavigation
             pendingCount={pendingApproval.count}
             countError={pendingApproval.error}
+            isSuperAdmin={user?.role === 'SUPER_ADMIN'}
             onSignOut={signOut}
           />
         ) : (
@@ -838,6 +861,16 @@ function StatusPage({
             </Link>
           </>
         )}
+        {user?.role === 'SUPER_ADMIN' && (
+          <>
+            <Link className="primary-button button-link" to="/admin/admins">
+              Manage admins
+            </Link>
+            <Link className="secondary-button button-link" to="/admin/settings">
+              Change my email or password
+            </Link>
+          </>
+        )}
       </section>
     </main>
   )
@@ -851,7 +884,7 @@ type StudentGroup = {
 }
 
 function AdminGroupsPage() {
-  const { logout } = useAuth()
+  const { logout, user } = useAuth()
   const pendingApproval = usePendingApprovalCount()
   const [groups, setGroups] = useState<StudentGroup[]>([])
   const [name, setName] = useState('')
@@ -966,6 +999,7 @@ function AdminGroupsPage() {
         <AdminNavigation
           pendingCount={pendingApproval.count}
           countError={pendingApproval.error}
+          isSuperAdmin={user?.role === 'SUPER_ADMIN'}
           onSignOut={signOut}
         />
       </header>
@@ -1098,7 +1132,7 @@ function selectedGroupIds(select: HTMLSelectElement): number[] {
 }
 
 function AdminStudentsPage() {
-  const { logout } = useAuth()
+  const { logout, user } = useAuth()
   const pendingApproval = usePendingApprovalCount()
   const [students, setStudents] = useState<AdminStudentsData>(EMPTY_STUDENTS)
   const [groups, setGroups] = useState<StudentGroup[]>([])
@@ -1271,6 +1305,7 @@ function AdminStudentsPage() {
         <AdminNavigation
           pendingCount={pendingApproval.count}
           countError={pendingApproval.error}
+          isSuperAdmin={user?.role === 'SUPER_ADMIN'}
           onSignOut={signOut}
         />
       </header>
@@ -1478,6 +1513,439 @@ function AdminStudentsPage() {
   )
 }
 
+type ManagedAdmin = {
+  id: number
+  name: string
+  email: string
+  status: 'INVITED' | 'ACTIVE'
+  last_login: string | null
+}
+
+function SuperAdminAdminsPage() {
+  const { logout, user } = useAuth()
+  const pendingApproval = usePendingApprovalCount()
+  const [admins, setAdmins] = useState<ManagedAdmin[]>([])
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [busyAdminId, setBusyAdminId] = useState<number | null>(null)
+  const [inviting, setInviting] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const loadAdmins = useCallback(async () => {
+    const result = await resourceRequest<ManagedAdmin[]>(
+      'auth/super-admin/admins/',
+    )
+    setAdmins(result)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    resourceRequest<ManagedAdmin[]>('auth/super-admin/admins/')
+      .then((result) => {
+        if (active) setAdmins(result)
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setError(caught instanceof Error ? caught.message : 'Could not load admins.')
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  async function inviteAdmin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setInviting(true)
+    setError('')
+    setNotice('')
+    try {
+      const invited = await resourceRequest<ManagedAdmin>(
+        'auth/super-admin/admins/',
+        {
+          method: 'POST',
+          body: JSON.stringify({ name, email }),
+        },
+      )
+      setName('')
+      setEmail('')
+      setNotice(`Invitation sent to ${invited.email}.`)
+      await loadAdmins()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not invite admin.')
+      if (caught instanceof ApiError && caught.status === 503) {
+        try {
+          await loadAdmins()
+        } catch (loadError) {
+          setError(
+            `${caught.message} The invite was created, but the admin list could not be refreshed: ` +
+              (loadError instanceof Error ? loadError.message : 'unknown error'),
+          )
+        }
+      }
+    } finally {
+      setInviting(false)
+    }
+  }
+
+  async function resendInvite(admin: ManagedAdmin) {
+    setBusyAdminId(admin.id)
+    setError('')
+    setNotice('')
+    try {
+      const result = await resourceRequest<{ detail: string }>(
+        `auth/super-admin/admins/${admin.id}/resend/`,
+        { method: 'POST' },
+      )
+      setNotice(`${result.detail} (${admin.email})`)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not resend invite.')
+    } finally {
+      setBusyAdminId(null)
+    }
+  }
+
+  async function revokeAdmin(admin: ManagedAdmin) {
+    if (!window.confirm(`Revoke access for ${admin.name} (${admin.email})?`)) {
+      return
+    }
+    setBusyAdminId(admin.id)
+    setError('')
+    setNotice('')
+    try {
+      await resourceRequest<void>(`auth/super-admin/admins/${admin.id}/`, {
+        method: 'DELETE',
+      })
+      setNotice(`Access revoked for ${admin.email}.`)
+      await loadAdmins()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not revoke admin.')
+    } finally {
+      setBusyAdminId(null)
+    }
+  }
+
+  async function signOut() {
+    try {
+      await logout()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not sign out.')
+    }
+  }
+
+  return (
+    <main className="dashboard-page">
+      <header className="dashboard-header">
+        <Brand />
+        <AdminNavigation
+          pendingCount={pendingApproval.count}
+          countError={pendingApproval.error}
+          isSuperAdmin={user?.role === 'SUPER_ADMIN'}
+          onSignOut={signOut}
+        />
+      </header>
+      <section className="admin-management-content">
+        <div className="groups-heading">
+          <span className="eyebrow">SUPER ADMIN TOOLS</span>
+          <h1>Manage admins</h1>
+          <p>Invite administrators and control their access to Okuhle Digital.</p>
+        </div>
+        <form className="admin-invite-form" onSubmit={inviteAdmin}>
+          <div className="admin-invite-fields">
+            <Field
+              label="Admin name"
+              value={name}
+              onChange={setName}
+              autoComplete="name"
+            />
+            <Field
+              label="Admin email"
+              type="email"
+              value={email}
+              onChange={setEmail}
+              autoComplete="email"
+            />
+          </div>
+          <button className="primary-button" disabled={inviting} type="submit">
+            {inviting ? 'Sending invite…' : 'Invite admin'}
+          </button>
+        </form>
+        {error && <Message>{error}</Message>}
+        {notice && <Message kind="success">{notice}</Message>}
+        <section className="student-section admin-list-section">
+          <div className="group-list-heading">
+            <h2>Administrators</h2>
+            <span>{admins.length}</span>
+          </div>
+          {loading ? (
+            <p className="groups-empty" role="status">Loading admins…</p>
+          ) : admins.length === 0 ? (
+            <p className="groups-empty">No admins have been invited yet.</p>
+          ) : (
+            <div className="active-students-table-wrap">
+              <table className="admin-management-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Admin</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Last login</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {admins.map((admin) => {
+                    const isBusy = busyAdminId === admin.id
+                    return (
+                      <tr key={admin.id}>
+                        <td>
+                          <strong>{admin.name}</strong>
+                          <span>{admin.email}</span>
+                        </td>
+                        <td>
+                          <span className={`admin-status-badge ${admin.status.toLowerCase()}`}>
+                            {admin.status === 'INVITED' ? 'Invited' : 'Active'}
+                          </span>
+                        </td>
+                        <td>
+                          {admin.last_login ? (
+                            <time dateTime={admin.last_login}>
+                              {new Date(admin.last_login).toLocaleString()}
+                            </time>
+                          ) : (
+                            'Never'
+                          )}
+                        </td>
+                        <td>
+                          <div className="admin-management-actions">
+                            {admin.status === 'INVITED' && (
+                              <button
+                                className="text-button"
+                                disabled={isBusy}
+                                onClick={() => void resendInvite(admin)}
+                                type="button"
+                              >
+                                {isBusy ? 'Sending…' : 'Resend invite'}
+                              </button>
+                            )}
+                            <button
+                              className="danger-button"
+                              disabled={isBusy}
+                              onClick={() => void revokeAdmin(admin)}
+                              type="button"
+                            >
+                              {isBusy ? 'Updating…' : 'Revoke access'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </section>
+    </main>
+  )
+}
+
+function SuperAdminSettingsPage() {
+  const { logout, user } = useAuth()
+  const pendingApproval = usePendingApprovalCount()
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newEmail, setNewEmail] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  async function submitChange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setNotice('')
+    const change: {
+      current_password: string
+      new_email?: string
+      new_password?: string
+    } = {
+      current_password: currentPassword,
+    }
+    if (newEmail.trim()) change.new_email = newEmail.trim()
+    if (newPassword) change.new_password = newPassword
+
+    try {
+      const result = await resourceRequest<{ detail: string }>(
+        'auth/super-admin/account/change-request/',
+        {
+          method: 'POST',
+          body: JSON.stringify(change),
+        },
+      )
+      setCurrentPassword('')
+      setNewEmail('')
+      setNewPassword('')
+      setNotice(result.detail)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not request account change.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function signOut() {
+    try {
+      await logout()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not sign out.')
+    }
+  }
+
+  return (
+    <main className="dashboard-page">
+      <header className="dashboard-header">
+        <Brand />
+        <AdminNavigation
+          pendingCount={pendingApproval.count}
+          countError={pendingApproval.error}
+          isSuperAdmin={user?.role === 'SUPER_ADMIN'}
+          onSignOut={signOut}
+        />
+      </header>
+      <section className="admin-management-content">
+        <div className="groups-heading">
+          <span className="eyebrow">SUPER ADMIN SETTINGS</span>
+          <h1>Change my email or password</h1>
+          <p>Enter your current password to request a protected account change.</p>
+        </div>
+        <div className="super-admin-settings-card">
+          {error && <Message>{error}</Message>}
+          {notice && <Message kind="success">{notice}</Message>}
+          <form className="super-admin-settings-form" onSubmit={submitChange}>
+            <Field
+              label="Current password"
+              type="password"
+              value={currentPassword}
+              onChange={setCurrentPassword}
+              autoComplete="current-password"
+            />
+            <Field
+              label="New email"
+              type="email"
+              value={newEmail}
+              onChange={setNewEmail}
+              autoComplete="email"
+              required={false}
+            />
+            <Field
+              label="New password"
+              type="password"
+              value={newPassword}
+              onChange={setNewPassword}
+              autoComplete="new-password"
+              required={false}
+              minLength={8}
+            />
+            <p className="field-hint">
+              Enter at least one new value. Email changes are confirmed at the new
+              address; password-only changes are confirmed at your current email.
+            </p>
+            <button
+              className="primary-button"
+              disabled={busy || !currentPassword || (!newEmail.trim() && !newPassword)}
+              type="submit"
+            >
+              {busy ? 'Sending confirmation…' : 'Send confirmation email'}
+            </button>
+          </form>
+        </div>
+      </section>
+    </main>
+  )
+}
+
+function SuperAdminChangeConfirmPage() {
+  const [searchParams] = useSearchParams()
+  const { logout, user } = useAuth()
+  const pendingApproval = usePendingApprovalCount()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [confirmed, setConfirmed] = useState(false)
+  const token = searchParams.get('token') ?? ''
+
+  async function confirmChange() {
+    setBusy(true)
+    setError('')
+    try {
+      const result = await resourceRequest<{
+        detail: string
+        password_changed: boolean
+      }>('auth/super-admin/account/change-confirm/', {
+        method: 'POST',
+        body: JSON.stringify({ token }),
+      })
+      setNotice(result.detail)
+      setConfirmed(true)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not confirm account change.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function signOut() {
+    try {
+      await logout()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not sign out.')
+    }
+  }
+
+  return (
+    <main className="dashboard-page">
+      <header className="dashboard-header">
+        <Brand />
+        <AdminNavigation
+          pendingCount={pendingApproval.count}
+          countError={pendingApproval.error}
+          isSuperAdmin={user?.role === 'SUPER_ADMIN'}
+          onSignOut={signOut}
+        />
+      </header>
+      <section className="dashboard-card">
+        <span className="eyebrow">SUPER ADMIN SETTINGS</span>
+        <h1>Confirm account change</h1>
+        <p>Confirm the requested change to your super-admin account.</p>
+        {error && <Message>{error}</Message>}
+        {notice && <Message kind="success">{notice}</Message>}
+        {!confirmed && (
+          <button
+            className="primary-button button-link"
+            disabled={busy || !token}
+            onClick={() => void confirmChange()}
+            type="button"
+          >
+            {busy ? 'Confirming…' : 'Confirm change'}
+          </button>
+        )}
+        {!token && !confirmed && (
+          <Message>The confirmation link does not contain a token.</Message>
+        )}
+        <Link className="secondary-button button-link" to="/admin">
+          Return to admin home
+        </Link>
+      </section>
+    </main>
+  )
+}
+
 function App() {
   return (
     <Routes>
@@ -1513,6 +1981,30 @@ function App() {
         element={
           <ProtectedRoute allow={(user) => user.role === 'SUPER_ADMIN' || user.role === 'ADMIN'}>
             <AdminStudentsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/admins"
+        element={
+          <ProtectedRoute allow={(user) => user.role === 'SUPER_ADMIN'}>
+            <SuperAdminAdminsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/settings/confirm"
+        element={
+          <ProtectedRoute allow={(user) => user.role === 'SUPER_ADMIN'}>
+            <SuperAdminChangeConfirmPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/settings"
+        element={
+          <ProtectedRoute allow={(user) => user.role === 'SUPER_ADMIN'}>
+            <SuperAdminSettingsPage />
           </ProtectedRoute>
         }
       />
