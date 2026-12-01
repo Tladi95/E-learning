@@ -135,3 +135,132 @@ npm run dev
 ```
 
 Run `npm run build` to type-check and create a production build.
+
+## Production deployment: Render, Neon, and Cloudflare R2
+
+Use two Render services: a Django **Web Service** for the API and a **Static
+Site** for the Vite frontend. Gunicorn runs Django; WhiteNoise serves Django's
+collected static files. Render's static CDN serves the React build. Point
+`DATABASE_URL` at Neon and keep the R2 bucket private.
+
+### Render service settings
+
+For the API Web Service, connect this repository and set its root directory to
+`backend`. Use:
+
+```text
+Build command: pip install -r requirements.txt && python manage.py collectstatic --no-input
+Start command: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT
+```
+
+The checked-in `backend/Procfile` contains the same start command. After
+setting the production environment variables below, use the Render Shell to
+run database migrations and create the initial super admin.
+
+Create a separate Render Static Site with root directory `frontend`:
+
+```text
+Build command: npm ci && npm run build
+Publish directory: dist
+```
+
+Set its build-time variable `VITE_API_BASE_URL` to the API's HTTPS origin,
+without a trailing slash (for example `https://api.example.com`). Add a rewrite
+from `/*` to `/index.html` with status `200` so React Router routes work on
+direct navigation and refresh.
+
+### Production environment variables
+
+Set these on the Render API service. Replace example domains and values with
+those shown by your Render, Neon, and Cloudflare dashboards.
+
+| Variable | Production value |
+|---|---|
+| `SECRET_KEY` | Generate a unique Django secret; keep it private. |
+| `DEBUG` | `False` |
+| `ALLOWED_HOSTS` | API hostname(s), comma-separated, no scheme (for example `api.example.com,okuhelearning-api.onrender.com`). |
+| `CORS_ALLOWED_ORIGINS` | Exact frontend origins with scheme (custom domain and/or Render `onrender.com` URL). |
+| `CSRF_TRUSTED_ORIGINS` | Exact HTTPS frontend origins, comma-separated. |
+| `SECURE_SSL_REDIRECT` | `True` |
+| `SECURE_PROXY_SSL_HEADER_ENABLED` | `True` on Render, whose trusted proxy sets `X-Forwarded-Proto`. |
+| `SECURE_HSTS_SECONDS` | `31536000` (one year). |
+| `SECURE_HSTS_INCLUDE_SUBDOMAINS` | Leave `False` unless every subdomain supports HTTPS. |
+| `DATABASE_URL` | Neon connection string with `sslmode=require`; treat as a secret. |
+| `DB_CONN_MAX_AGE` | `60` |
+| `FRONTEND_URL` | Frontend HTTPS origin; used in emailed links. |
+| `VITE_API_BASE_URL` | API HTTPS origin; set as a build-time variable on the Render Static Site. |
+| `AWS_STORAGE_BUCKET_NAME` | Private R2 bucket name. |
+| `AWS_S3_REGION_NAME` | `auto` |
+| `AWS_S3_ENDPOINT_URL` | `https://<account-id>.r2.cloudflarestorage.com` |
+| `AWS_ACCESS_KEY_ID` | R2 access key ID with access only to this bucket. |
+| `AWS_SECRET_ACCESS_KEY` | Matching R2 secret access key; treat as a secret. |
+| `AWS_S3_ADDRESSING_STYLE` | `path` |
+| `AWS_S3_UPLOAD_URL_TTL` | `900` seconds |
+| `AWS_S3_DOWNLOAD_URL_TTL` | `600` seconds (10 minutes). |
+| `EMAIL_BACKEND` | `django.core.mail.backends.smtp.EmailBackend` |
+| `EMAIL_HOST` | SMTP hostname from Resend, SendGrid, or your email provider. |
+| `EMAIL_PORT` | Usually `587` |
+| `EMAIL_HOST_USER` | SMTP username from the provider. |
+| `EMAIL_HOST_PASSWORD` | SMTP credential/API key; treat as a secret. |
+| `EMAIL_USE_TLS` | `True` |
+| `DEFAULT_FROM_EMAIL` | Verified sender, for example `Okuhle Digital <no-reply@example.com>`. |
+| `SUPER_ADMIN_NAME` | One-time management-command input; not needed by the running service afterward. |
+| `SUPER_ADMIN_EMAIL` | One-time owner email; not needed by the running service afterward. |
+| `SUPER_ADMIN_PASSWORD` | One-time secret for `create_super_admin`; remove it after the command succeeds. |
+
+Render supplies `PORT`; do not set it manually. Set `VITE_API_BASE_URL` on the
+Static Site to the API origin. The one-time `create_super_admin` command also
+needs `SUPER_ADMIN_NAME`, `SUPER_ADMIN_EMAIL`, and `SUPER_ADMIN_PASSWORD`;
+enter these as protected environment values immediately before running the
+command, then remove `SUPER_ADMIN_PASSWORD` from the service environment.
+Never put production credentials in Git or a committed `.env` file.
+
+### Neon, storage, and deployment commands
+
+1. Create a Neon project and copy its connection string from the dashboard.
+   Use the SSL-enabled connection string and keep it in Render's
+   `DATABASE_URL` environment variable. The app already uses `psycopg` and
+   `django-environ`; no database password belongs in source control.
+2. Create an R2 bucket and API token restricted to that bucket. Keep public
+   bucket access disabled; the app grants access through signed URLs only.
+   Configure the bucket CORS policy for the deployed frontend origin, methods
+   `POST`, `GET`, and `HEAD`, and headers `Content-Type` and `Range`. Add
+   `ETag`, `Accept-Ranges`, `Content-Range`, and `Content-Length` to exposed
+   headers for browser media previews.
+3. Deploy the API and Static Site. In the API service's Render Shell, from the
+   `backend` directory, run:
+
+   ```sh
+   python manage.py migrate
+   python manage.py collectstatic --no-input
+   python manage.py create_super_admin
+   ```
+
+   Set `SUPER_ADMIN_NAME=Imvelaphitech`,
+   `SUPER_ADMIN_EMAIL=imvelaphitech@gmail.com`, and
+   `SUPER_ADMIN_PASSWORD` to the chosen secret in the service environment
+   before the last command. The command creates the single active,
+   email-verified super admin; regular admins are invited later from that
+   account.
+4. Configure the API's `ALLOWED_HOSTS`, CORS/CSRF origin variables, and
+   `FRONTEND_URL` to match the deployed service URLs, then redeploy. Confirm
+   that the frontend's build-time `VITE_API_BASE_URL` points to the API.
+
+### Custom domain and sender verification
+
+Add separate custom domains in Render for the frontend (for example
+`learn.example.com`) and API (for example `api.example.com`). Render displays
+the required DNS CNAME or apex records in each service's Settings page. Add
+those records at your DNS provider, remove conflicting records, and wait for
+Render to verify the domain and issue its managed HTTPS certificate. Keep
+HTTPS redirects enabled; update `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`,
+`CSRF_TRUSTED_ORIGINS`, and `FRONTEND_URL` with the final HTTPS hostnames.
+
+In Resend or SendGrid, add and verify the sender domain. Copy the exact SPF
+TXT and DKIM records supplied by that provider into your DNS zone; do not
+guess or reuse another domain's values. Keep a single SPF record for the
+domain, merging provider includes with any existing SPF policy. Add a DMARC
+TXT record at `_dmarc` (start with `p=none` and a reporting address), verify
+SPF/DKIM in the provider dashboard, then gradually tighten DMARC after
+monitoring reports. Set `DEFAULT_FROM_EMAIL` to an address at the verified
+domain and use the provider's SMTP credentials in Render.

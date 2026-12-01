@@ -184,7 +184,7 @@ class StudentMaterialAccessApiTests(APITestCase):
 
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.data["url"], "https://storage.example/file")
-        self.assertEqual(preview.data["expires_in"], 300)
+        self.assertEqual(preview.data["expires_in"], 600)
         self.assertEqual(download.status_code, 200)
         self.assertEqual(
             [call.args[3] for call in sign_url.call_args_list],
