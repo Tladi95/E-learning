@@ -80,7 +80,7 @@ export async function fetchCsrfToken(): Promise<string> {
   return payload.csrfToken
 }
 
-export async function apiRequest<T>(
+async function requestApi<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
@@ -92,7 +92,7 @@ export async function apiRequest<T>(
     headers.set('X-CSRFToken', await fetchCsrfToken())
   }
 
-  const response = await fetch(`${apiBase}/api/auth/${path}`, {
+  const response = await fetch(`${apiBase}/api/${path}`, {
     ...options,
     method,
     headers,
@@ -101,11 +101,35 @@ export async function apiRequest<T>(
   return parseResponse<T>(response)
 }
 
+export function apiRequest<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  return requestApi(`auth/${path}`, options)
+}
+
+export function resourceRequest<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  return requestApi(path, options)
+}
+
 export function post<T>(
   path: string,
   body?: Record<string, string>,
 ): Promise<T> {
   return apiRequest<T>(path, {
+    method: 'POST',
+    body: JSON.stringify(body ?? {}),
+  })
+}
+
+export function resourcePost<T>(
+  path: string,
+  body?: Record<string, string>,
+): Promise<T> {
+  return resourceRequest(path, {
     method: 'POST',
     body: JSON.stringify(body ?? {}),
   })

@@ -3,7 +3,7 @@
 :root {
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #1c1b35;
-  background: #f6f5fb;
+  background: #1558bd;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -57,8 +57,8 @@ input:focus-visible {
   place-items: center;
   padding: 48px 24px;
   background:
-    radial-gradient(ellipse at 10% 12%, rgb(226 222 255 / 62%), transparent 32%),
-    #f6f5fb;
+    radial-gradient(ellipse at 10% 12%, rgb(116 180 255 / 35%), transparent 32%),
+    linear-gradient(135deg, #1558bd, #0d3f91);
 }
 
 .auth-frame {
@@ -420,8 +420,9 @@ input:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  color: var(--muted);
+  color: white;
   font-size: 13px;
+  background: linear-gradient(135deg, #1558bd, #0d3f91);
 }
 
 .loading-mark {
@@ -440,8 +441,8 @@ input:focus-visible {
 .dashboard-page {
   min-height: 100vh;
   background:
-    radial-gradient(ellipse at 10% 12%, rgb(226 222 255 / 62%), transparent 32%),
-    #f6f5fb;
+    radial-gradient(ellipse at 10% 12%, rgb(116 180 255 / 35%), transparent 32%),
+    linear-gradient(135deg, #1558bd, #0d3f91);
 }
 
 .dashboard-header {
@@ -492,6 +493,170 @@ input:focus-visible {
   padding-top: 17px;
   border-top: 1px solid var(--line);
   font-size: 12px;
+}
+
+.groups-content {
+  width: min(calc(100% - 40px), 920px);
+  margin: 54px auto 80px;
+}
+
+.groups-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.groups-heading {
+  margin-bottom: 28px;
+}
+
+.groups-heading h1 {
+  margin: 8px 0;
+  color: white;
+  font-size: clamp(30px, 4vw, 42px);
+  letter-spacing: -0.05em;
+}
+
+.groups-heading p {
+  margin: 0;
+  color: rgb(255 255 255 / 82%);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.groups-heading .eyebrow {
+  color: #ffd26b;
+}
+
+.group-create {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 14px;
+  margin-bottom: 30px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
+  box-shadow: 0 8px 28px rgb(29 24 93 / 5%);
+}
+
+.group-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 2px 12px;
+}
+
+.group-list-heading h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 17px;
+  letter-spacing: -0.025em;
+}
+
+.group-list-heading > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.group-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.group-row {
+  display: flex;
+  min-height: 82px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: white;
+}
+
+.group-details {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 13px;
+}
+
+.group-details h3 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+}
+
+.group-count {
+  flex: 0 0 auto;
+  padding: 6px 9px;
+  border-radius: 999px;
+  color: var(--brand-dark);
+  background: #f0eefb;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.group-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.group-edit {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+.compact-button {
+  min-height: 40px;
+  padding: 0 14px;
+}
+
+.danger-button {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid #f0d7df;
+  border-radius: 8px;
+  color: #a23c5b;
+  background: #fff8fa;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.danger-button:hover:not(:disabled) {
+  border-color: #e8bbc9;
+  background: #fff0f4;
+}
+
+.danger-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+.groups-empty {
+  margin: 0;
+  padding: 30px 20px;
+  border: 1px dashed #d8d5ea;
+  border-radius: 13px;
+  color: var(--muted);
+  background: rgb(255 255 255 / 70%);
+  font-size: 13px;
+  text-align: center;
 }
 
 @media (max-width: 760px) {
@@ -550,6 +715,41 @@ input:focus-visible {
   .dashboard-card {
     margin-top: 46px;
     padding: 28px 23px;
+  }
+
+  .groups-content {
+    margin-top: 38px;
+  }
+
+  .groups-nav {
+    gap: 6px;
+  }
+
+  .groups-nav .text-button {
+    padding: 8px 9px;
+    font-size: 11px;
+  }
+
+  .group-create,
+  .group-edit {
+    grid-template-columns: 1fr;
+  }
+
+  .group-create {
+    padding: 17px;
+  }
+
+  .group-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .group-actions {
+    width: 100%;
+  }
+
+  .group-actions > button {
+    flex: 1;
   }
 }
 

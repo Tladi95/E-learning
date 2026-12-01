@@ -55,6 +55,13 @@ account-status routes. The frontend uses the Okuhle Digital logo and blue,
 purple, gold, and magenta palette from the supplied reference website.
 Role-specific API access is checked by DRF permission classes on the server.
 
+### Admin group management
+
+Admins can manage student groups at `/admin/groups`. The JSON API is mounted
+under `/api/learning/groups/`: admins can list, create, rename, and delete
+groups. Group lists include each group's student count; deleting a group with
+assigned students returns HTTP 409 until those students are removed.
+
 ## Frontend setup
 
 ```powershell

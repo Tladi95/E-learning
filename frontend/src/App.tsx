@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
 import {
   Link,
   Navigate,
@@ -9,7 +16,13 @@ import {
   useSearchParams,
 } from 'react-router-dom'
 import { useAuth } from './auth/useAuth'
-import { apiRequest, ApiError, post, type AuthUser } from './auth/api'
+import {
+  apiRequest,
+  ApiError,
+  post,
+  resourceRequest,
+  type AuthUser,
+} from './auth/api'
 
 function Brand() {
   return (
@@ -701,6 +714,234 @@ function StatusPage({
         {user && <p className="dashboard-user">{user.name} · {user.email}</p>}
         {accessMessage && <Message>{accessMessage}</Message>}
         {error && <Message>{error}</Message>}
+        {(user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN') && (
+          <Link className="primary-button button-link" to="/admin/groups">
+            Manage student groups
+          </Link>
+        )}
+      </section>
+    </main>
+  )
+}
+
+type StudentGroup = {
+  id: number
+  name: string
+  created_at: string
+  student_count: number
+}
+
+function AdminGroupsPage() {
+  const { logout } = useAuth()
+  const [groups, setGroups] = useState<StudentGroup[]>([])
+  const [name, setName] = useState('')
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [editingName, setEditingName] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const loadGroups = useCallback(async () => {
+    try {
+      const result = await resourceRequest<StudentGroup[]>('learning/groups/')
+      setGroups(result)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not load groups.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    resourceRequest<StudentGroup[]>('learning/groups/')
+      .then((result) => {
+        if (active) setGroups(result)
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setError(caught instanceof Error ? caught.message : 'Could not load groups.')
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  async function createGroup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await resourceRequest<StudentGroup>('learning/groups/', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      })
+      setName('')
+      setNotice('Group created.')
+      await loadGroups()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not create group.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function renameGroup(event: FormEvent<HTMLFormElement>, groupId: number) {
+    event.preventDefault()
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await resourceRequest<StudentGroup>(`learning/groups/${groupId}/`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: editingName }),
+      })
+      setEditingId(null)
+      setEditingName('')
+      setNotice('Group renamed.')
+      await loadGroups()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not rename group.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function deleteGroup(group: StudentGroup) {
+    if (!window.confirm(`Delete the group "${group.name}"?`)) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await resourceRequest<void>(`learning/groups/${group.id}/`, {
+        method: 'DELETE',
+      })
+      setNotice(`"${group.name}" was deleted.`)
+      await loadGroups()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not delete group.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function signOut() {
+    try {
+      await logout()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not sign out.')
+    }
+  }
+
+  return (
+    <main className="dashboard-page">
+      <header className="dashboard-header">
+        <Brand />
+        <nav className="groups-nav" aria-label="Admin navigation">
+          <Link className="text-button" to="/admin">Admin home</Link>
+          <button className="text-button" type="button" onClick={signOut}>Sign out</button>
+        </nav>
+      </header>
+      <section className="groups-content">
+        <div className="groups-heading">
+          <span className="eyebrow">ADMIN TOOLS</span>
+          <h1>Student groups</h1>
+          <p>Create groups and organize which students can access learning materials.</p>
+        </div>
+        <form className="group-create" onSubmit={createGroup}>
+          <Field
+            label="New group name"
+            value={name}
+            onChange={setName}
+            autoComplete="off"
+          />
+          <button className="primary-button" disabled={saving} type="submit">
+            {saving ? 'Saving…' : 'Create group'}
+          </button>
+        </form>
+        {error && <Message>{error}</Message>}
+        {notice && <Message kind="success">{notice}</Message>}
+        <div className="group-list-heading">
+          <h2>All groups</h2>
+          <span>{groups.length} {groups.length === 1 ? 'group' : 'groups'}</span>
+        </div>
+        {loading ? (
+          <p className="groups-empty" role="status">Loading groups…</p>
+        ) : groups.length === 0 ? (
+          <p className="groups-empty">No groups yet. Create your first group above.</p>
+        ) : (
+          <ul className="group-list">
+            {groups.map((group) => (
+              <li className="group-row" key={group.id}>
+                {editingId === group.id ? (
+                  <form
+                    className="group-edit"
+                    onSubmit={(event) => renameGroup(event, group.id)}
+                  >
+                    <Field
+                      label={`Rename ${group.name}`}
+                      value={editingName}
+                      onChange={setEditingName}
+                      autoComplete="off"
+                    />
+                    <div className="group-actions">
+                      <button className="primary-button compact-button" disabled={saving} type="submit">
+                        Save
+                      </button>
+                      <button
+                        className="text-button"
+                        disabled={saving}
+                        onClick={() => setEditingId(null)}
+                        type="button"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <div className="group-details">
+                      <h3>{group.name}</h3>
+                      <span className="group-count">
+                        {group.student_count} {group.student_count === 1 ? 'student' : 'students'}
+                      </span>
+                    </div>
+                    <div className="group-actions">
+                      <button
+                        className="text-button"
+                        disabled={saving}
+                        onClick={() => {
+                          setEditingId(group.id)
+                          setEditingName(group.name)
+                          setError('')
+                          setNotice('')
+                        }}
+                        type="button"
+                      >
+                        Rename
+                      </button>
+                      <button
+                        aria-label={`Delete ${group.name}`}
+                        className="danger-button"
+                        disabled={saving}
+                        onClick={() => void deleteGroup(group)}
+                        type="button"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </main>
   )
@@ -723,8 +964,16 @@ function App() {
           <ProtectedRoute allow={(user) => user.role === 'SUPER_ADMIN' || user.role === 'ADMIN'}>
             <StatusPage
               heading="Welcome to your admin space."
-              detail="Your account is ready. Admin tools will appear here as we build them."
+              detail="Manage student groups and organize learning materials from your admin space."
             />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/groups"
+        element={
+          <ProtectedRoute allow={(user) => user.role === 'SUPER_ADMIN' || user.role === 'ADMIN'}>
+            <AdminGroupsPage />
           </ProtectedRoute>
         }
       />
