@@ -1,11 +1,14 @@
 import hashlib
 import secrets
+import smtplib
 from datetime import timedelta
 from urllib.parse import quote
 
 from django.conf import settings
 from django.core.mail import EmailMessage, send_mail
 from django.utils import timezone
+from rest_framework import status
+from rest_framework.exceptions import APIException
 
 from accounts.models import User
 from learning.models import EmailToken
@@ -15,6 +18,19 @@ TOKEN_LIFETIMES = {
     EmailToken.Type.RESET_PASSWORD: timedelta(hours=1),
     EmailToken.Type.ADMIN_INVITE: timedelta(days=7),
 }
+
+
+class EmailDeliveryUnavailable(APIException):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = "Email delivery is temporarily unavailable. Please try again."
+    default_code = "email_delivery_unavailable"
+
+
+def send_or_raise_unavailable(send, *args):
+    try:
+        return send(*args)
+    except (OSError, smtplib.SMTPException) as exc:
+        raise EmailDeliveryUnavailable() from exc
 
 
 def issue_email_token(user, token_type):
@@ -92,3 +108,17 @@ def notify_admins_of_pending_student(user):
         bcc=recipients,
     )
     return message.send(fail_silently=False)
+
+
+def send_student_approved_email(user, group_names):
+    return send_mail(
+        "Your Okuhle Digital account is approved",
+        (
+            "Your account is approved. You were added to: "
+            f"{', '.join(group_names)}. "
+            "Log in to see your materials."
+        ),
+        settings.DEFAULT_FROM_EMAIL,
+        [user.email],
+        fail_silently=False,
+    )

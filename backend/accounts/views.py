@@ -1,5 +1,3 @@
-import smtplib
-
 from django.contrib.auth import login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -8,7 +6,6 @@ from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from rest_framework import status
-from rest_framework.exceptions import APIException
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -27,23 +24,12 @@ from accounts.services import (
     hash_email_token,
     issue_email_token,
     notify_admins_of_pending_student,
+    EmailDeliveryUnavailable,
+    send_or_raise_unavailable,
     send_password_reset_email,
     send_verification_email,
 )
 from learning.models import EmailToken
-
-
-class EmailDeliveryUnavailable(APIException):
-    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    default_detail = "Email delivery is temporarily unavailable. Please try again."
-    default_code = "email_delivery_unavailable"
-
-
-def send_or_raise_unavailable(send, *args):
-    try:
-        return send(*args)
-    except (OSError, smtplib.SMTPException) as exc:
-        raise EmailDeliveryUnavailable() from exc
 
 
 def user_data(user):

@@ -659,6 +659,213 @@ input:focus-visible {
   text-align: center;
 }
 
+.admin-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pending-count-badge {
+  display: inline-grid;
+  min-width: 20px;
+  height: 20px;
+  margin-left: 7px;
+  padding: 0 5px;
+  place-items: center;
+  border-radius: 999px;
+  color: white;
+  background: #d33d7b;
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.admin-count-error {
+  flex-basis: 100%;
+  color: #a23c5b;
+  font-size: 11px;
+  text-align: right;
+}
+
+.students-content {
+  width: min(calc(100% - 40px), 1080px);
+  margin: 46px auto 80px;
+}
+
+.students-heading {
+  margin-bottom: 30px;
+}
+
+.student-section {
+  margin-top: 24px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: white;
+  box-shadow: 0 8px 28px rgb(29 24 93 / 7%);
+}
+
+.student-section .group-list-heading {
+  margin: 0 0 16px;
+}
+
+.student-section .group-list-heading h2 {
+  color: var(--ink);
+}
+
+.pending-student-list,
+.unverified-student-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pending-student-card {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(220px, 0.9fr) auto;
+  align-items: center;
+  gap: 20px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fcfbff;
+}
+
+.student-identity {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.student-identity h3 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  text-overflow: ellipsis;
+}
+
+.student-identity > span,
+.student-email {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.verified-date {
+  margin-top: 4px;
+  font-size: 11px !important;
+}
+
+.student-group-select {
+  display: grid;
+  gap: 7px;
+  color: #35344f;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.student-group-select select {
+  width: 100%;
+  min-width: 170px;
+  padding: 7px;
+  border: 1px solid #e3e1ee;
+  border-radius: 8px;
+  color: var(--ink);
+  background: white;
+  font: inherit;
+}
+
+.student-group-select select:disabled {
+  background: #f2f1f5;
+  cursor: not-allowed;
+}
+
+.student-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.students-help {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.active-students-table-wrap {
+  overflow-x: auto;
+}
+
+.active-students-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.active-students-table th,
+.active-students-table td {
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.active-students-table th {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.active-students-table td:first-child {
+  min-width: 190px;
+}
+
+.active-students-table td:first-child strong,
+.active-students-table .student-email {
+  display: block;
+}
+
+.active-students-table td:first-child strong {
+  margin-bottom: 5px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.active-students-table .student-group-select select {
+  min-height: 76px;
+}
+
+.unverified-section {
+  background: #f0f1f4;
+}
+
+.unverified-student-list li {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.7fr) minmax(180px, 1fr) auto;
+  gap: 12px;
+  padding: 13px 15px;
+  border: 1px solid #e0e1e5;
+  border-radius: 10px;
+  color: #777987;
+  background: #f7f7f9;
+  font-size: 12px;
+  opacity: 0.76;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
 @media (max-width: 760px) {
   .auth-page {
     padding: 0;
@@ -712,6 +919,19 @@ input:focus-visible {
     padding-left: 20px;
   }
 
+  .admin-navigation {
+    gap: 6px;
+  }
+
+  .admin-navigation .text-button {
+    padding: 8px 9px;
+    font-size: 11px;
+  }
+
+  .admin-count-error {
+    text-align: left;
+  }
+
   .dashboard-card {
     margin-top: 46px;
     padding: 28px 23px;
@@ -728,6 +948,29 @@ input:focus-visible {
   .groups-nav .text-button {
     padding: 8px 9px;
     font-size: 11px;
+  }
+
+  .students-content {
+    margin-top: 34px;
+  }
+
+  .student-section {
+    padding: 16px;
+  }
+
+  .pending-student-card {
+    grid-template-columns: 1fr;
+    gap: 14px;
+    padding: 15px;
+  }
+
+  .pending-student-card .student-actions > button {
+    flex: 1;
+  }
+
+  .unverified-student-list li {
+    grid-template-columns: 1fr;
+    gap: 5px;
   }
 
   .group-create,

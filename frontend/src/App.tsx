@@ -122,6 +122,75 @@ function Message({ children, kind = 'error' }: { children: ReactNode; kind?: 'er
   )
 }
 
+function usePendingApprovalCount(enabled = true) {
+  const [count, setCount] = useState<number | null>(null)
+  const [error, setError] = useState('')
+
+  const refresh = useCallback(async () => {
+    if (!enabled) return
+    try {
+      const result = await resourceRequest<{ pending_count: number }>(
+        'learning/students/pending-count/',
+      )
+      setCount(result.pending_count)
+      setError('')
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not load pending count.')
+    }
+  }, [enabled])
+
+  useEffect(() => {
+    if (!enabled) return
+    let active = true
+    resourceRequest<{ pending_count: number }>('learning/students/pending-count/')
+      .then((result) => {
+        if (active) setCount(result.pending_count)
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setError(caught instanceof Error ? caught.message : 'Could not load pending count.')
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [enabled])
+
+  return { count, error, refresh }
+}
+
+function AdminNavigation({
+  pendingCount,
+  countError,
+  onSignOut,
+}: {
+  pendingCount: number | null
+  countError: string
+  onSignOut: () => void
+}) {
+  return (
+    <nav className="admin-navigation" aria-label="Admin navigation">
+      <Link className="text-button" to="/admin">Admin home</Link>
+      <Link className="text-button" to="/admin/students">
+        Students
+        <span
+          aria-label={
+            pendingCount === null
+              ? 'Pending approval count loading'
+              : `${pendingCount} students pending approval`
+          }
+          className="pending-count-badge"
+        >
+          {pendingCount ?? '…'}
+        </span>
+      </Link>
+      <Link className="text-button" to="/admin/groups">Groups</Link>
+      <button className="text-button" type="button" onClick={onSignOut}>Sign out</button>
+      {countError && <span className="admin-count-error" role="status">{countError}</span>}
+    </nav>
+  )
+}
+
 function LoadingPage() {
   return (
     <main className="loading-page" role="status">
@@ -662,13 +731,18 @@ function PasswordResetConfirmPage() {
 function StatusPage({
   heading,
   detail,
+  pollForApproval = false,
 }: {
   heading: string
   detail: string
+  pollForApproval?: boolean
 }) {
-  const { user, logout } = useAuth()
+  const { user, logout, refresh } = useAuth()
+  const navigate = useNavigate()
   const [error, setError] = useState('')
   const [accessMessage, setAccessMessage] = useState('')
+  const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN'
+  const pendingApproval = usePendingApprovalCount(isAdmin)
 
   useEffect(() => {
     if (!user) return
@@ -692,6 +766,38 @@ function StatusPage({
       })
   }, [user])
 
+  useEffect(() => {
+    if (!pollForApproval || user?.status !== 'PENDING_APPROVAL') return
+    let active = true
+    let checking = false
+    const checkApproval = async () => {
+      if (checking) return
+      checking = true
+      try {
+        const latestUser = await refresh()
+        if (active) setError('')
+        if (active && latestUser?.status === 'ACTIVE') {
+          navigate('/student', { replace: true })
+        }
+      } catch (caught) {
+        if (active) {
+          setError(
+            caught instanceof Error
+              ? `Could not check your approval status: ${caught.message}`
+              : 'Could not check your approval status.',
+          )
+        }
+      } finally {
+        checking = false
+      }
+    }
+    const timer = window.setInterval(() => void checkApproval(), 15_000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [navigate, pollForApproval, refresh, user?.status])
+
   async function signOut() {
     try {
       await logout()
@@ -704,7 +810,15 @@ function StatusPage({
     <main className="dashboard-page">
       <header className="dashboard-header">
         <Brand />
-        <button className="text-button" type="button" onClick={signOut}>Sign out</button>
+        {isAdmin ? (
+          <AdminNavigation
+            pendingCount={pendingApproval.count}
+            countError={pendingApproval.error}
+            onSignOut={signOut}
+          />
+        ) : (
+          <button className="text-button" type="button" onClick={signOut}>Sign out</button>
+        )}
       </header>
       <section className="dashboard-card">
         <span className="success-icon" aria-hidden="true">✓</span>
@@ -714,10 +828,15 @@ function StatusPage({
         {user && <p className="dashboard-user">{user.name} · {user.email}</p>}
         {accessMessage && <Message>{accessMessage}</Message>}
         {error && <Message>{error}</Message>}
-        {(user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN') && (
-          <Link className="primary-button button-link" to="/admin/groups">
-            Manage student groups
-          </Link>
+        {isAdmin && (
+          <>
+            <Link className="primary-button button-link" to="/admin/students">
+              Manage students
+            </Link>
+            <Link className="secondary-button button-link" to="/admin/groups">
+              Manage student groups
+            </Link>
+          </>
         )}
       </section>
     </main>
@@ -733,6 +852,7 @@ type StudentGroup = {
 
 function AdminGroupsPage() {
   const { logout } = useAuth()
+  const pendingApproval = usePendingApprovalCount()
   const [groups, setGroups] = useState<StudentGroup[]>([])
   const [name, setName] = useState('')
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -843,10 +963,11 @@ function AdminGroupsPage() {
     <main className="dashboard-page">
       <header className="dashboard-header">
         <Brand />
-        <nav className="groups-nav" aria-label="Admin navigation">
-          <Link className="text-button" to="/admin">Admin home</Link>
-          <button className="text-button" type="button" onClick={signOut}>Sign out</button>
-        </nav>
+        <AdminNavigation
+          pendingCount={pendingApproval.count}
+          countError={pendingApproval.error}
+          onSignOut={signOut}
+        />
       </header>
       <section className="groups-content">
         <div className="groups-heading">
@@ -947,6 +1068,416 @@ function AdminGroupsPage() {
   )
 }
 
+type StudentGroupOption = {
+  id: number
+  name: string
+}
+
+type AdminStudent = {
+  id: number
+  name: string
+  email: string
+  email_verified_at: string | null
+  groups: StudentGroupOption[]
+}
+
+type AdminStudentsData = {
+  pending_approval: AdminStudent[]
+  active: AdminStudent[]
+  unverified: AdminStudent[]
+}
+
+const EMPTY_STUDENTS: AdminStudentsData = {
+  pending_approval: [],
+  active: [],
+  unverified: [],
+}
+
+function selectedGroupIds(select: HTMLSelectElement): number[] {
+  return Array.from(select.selectedOptions, (option) => Number(option.value))
+}
+
+function AdminStudentsPage() {
+  const { logout } = useAuth()
+  const pendingApproval = usePendingApprovalCount()
+  const [students, setStudents] = useState<AdminStudentsData>(EMPTY_STUDENTS)
+  const [groups, setGroups] = useState<StudentGroup[]>([])
+  const [pendingSelections, setPendingSelections] = useState<Record<number, number[]>>({})
+  const [activeSelections, setActiveSelections] = useState<Record<number, number[]>>({})
+  const [loading, setLoading] = useState(true)
+  const [savingStudentId, setSavingStudentId] = useState<number | null>(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const applyStudentData = useCallback(
+    (data: AdminStudentsData, availableGroups: StudentGroup[]) => {
+      setStudents(data)
+      setGroups(availableGroups)
+      setPendingSelections(
+        Object.fromEntries(
+          data.pending_approval.map((student) => [
+            student.id,
+            student.groups.map((group) => group.id),
+          ]),
+        ),
+      )
+      setActiveSelections(
+        Object.fromEntries(
+          data.active.map((student) => [
+            student.id,
+            student.groups.map((group) => group.id),
+          ]),
+        ),
+      )
+    },
+    [],
+  )
+
+  const loadStudents = useCallback(async () => {
+    const [data, availableGroups] = await Promise.all([
+      resourceRequest<AdminStudentsData>('learning/students/'),
+      resourceRequest<StudentGroup[]>('learning/groups/'),
+    ])
+    applyStudentData(data, availableGroups)
+  }, [applyStudentData])
+
+  useEffect(() => {
+    let active = true
+    Promise.all([
+      resourceRequest<AdminStudentsData>('learning/students/'),
+      resourceRequest<StudentGroup[]>('learning/groups/'),
+    ])
+      .then(([data, availableGroups]) => {
+        if (active) applyStudentData(data, availableGroups)
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setError(caught instanceof Error ? caught.message : 'Could not load students.')
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [applyStudentData])
+
+  async function refreshAfterChange(message: string) {
+    setNotice(message)
+    await loadStudents()
+    await pendingApproval.refresh()
+  }
+
+  async function approveStudent(student: AdminStudent) {
+    const selected = pendingSelections[student.id] ?? []
+    if (selected.length === 0) {
+      setError('Choose at least one group before approving a student.')
+      return
+    }
+    setSavingStudentId(student.id)
+    setError('')
+    setNotice('')
+    try {
+      await resourceRequest<AdminStudent>(
+        `learning/students/${student.id}/approve/`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ groups: selected }),
+        },
+      )
+      await refreshAfterChange(`${student.name} was approved.`)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not approve student.')
+    } finally {
+      setSavingStudentId(null)
+    }
+  }
+
+  async function rejectStudent(student: AdminStudent) {
+    if (!window.confirm(`Reject ${student.name}'s student account?`)) return
+    setSavingStudentId(student.id)
+    setError('')
+    setNotice('')
+    try {
+      await resourceRequest<AdminStudent>(
+        `learning/students/${student.id}/reject/`,
+        { method: 'POST' },
+      )
+      await refreshAfterChange(`${student.name}'s request was rejected.`)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not reject student.')
+    } finally {
+      setSavingStudentId(null)
+    }
+  }
+
+  async function saveActiveGroups(student: AdminStudent) {
+    setSavingStudentId(student.id)
+    setError('')
+    setNotice('')
+    try {
+      await resourceRequest<AdminStudent>(
+        `learning/students/${student.id}/groups/`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            groups: activeSelections[student.id] ?? [],
+          }),
+        },
+      )
+      await refreshAfterChange(`Groups updated for ${student.name}.`)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not update groups.')
+    } finally {
+      setSavingStudentId(null)
+    }
+  }
+
+  async function removeStudent(student: AdminStudent) {
+    const confirmed = window.confirm(
+      `Remove ${student.name} from active students? Their account will be marked rejected.`,
+    )
+    if (!confirmed) {
+      return
+    }
+    setSavingStudentId(student.id)
+    setError('')
+    setNotice('')
+    try {
+      await resourceRequest<void>(`learning/students/${student.id}/`, {
+        method: 'DELETE',
+      })
+      await refreshAfterChange(`${student.name} was removed from active students.`)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not remove student.')
+    } finally {
+      setSavingStudentId(null)
+    }
+  }
+
+  async function signOut() {
+    try {
+      await logout()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not sign out.')
+    }
+  }
+
+  return (
+    <main className="dashboard-page">
+      <header className="dashboard-header">
+        <Brand />
+        <AdminNavigation
+          pendingCount={pendingApproval.count}
+          countError={pendingApproval.error}
+          onSignOut={signOut}
+        />
+      </header>
+      <section className="students-content">
+        <div className="groups-heading students-heading">
+          <span className="eyebrow">ADMIN TOOLS</span>
+          <h1>Students</h1>
+          <p>Review applications, assign groups, and manage student access.</p>
+        </div>
+        {error && <Message>{error}</Message>}
+        {notice && <Message kind="success">{notice}</Message>}
+        {loading ? (
+          <p className="groups-empty" role="status">Loading students…</p>
+        ) : (
+          <>
+            <section
+              className="student-section"
+              aria-labelledby="pending-students-heading"
+            >
+              <div className="group-list-heading">
+                <h2 id="pending-students-heading">Pending approval</h2>
+                <span>{students.pending_approval.length}</span>
+              </div>
+              {students.pending_approval.length === 0 ? (
+                <p className="groups-empty">No verified students are waiting for approval.</p>
+              ) : (
+                <ul className="pending-student-list">
+                  {students.pending_approval.map((student) => {
+                    const selected = pendingSelections[student.id] ?? []
+                    const isSaving = savingStudentId === student.id
+                    return (
+                      <li className="pending-student-card" key={student.id}>
+                        <div className="student-identity">
+                          <h3>{student.name}</h3>
+                          <span>{student.email}</span>
+                          <span className="verified-date">
+                            Verified {student.email_verified_at
+                              ? new Date(student.email_verified_at).toLocaleString()
+                              : 'date unavailable'}
+                          </span>
+                        </div>
+                        <label className="student-group-select">
+                          <span>Assign to groups</span>
+                          <select
+                            aria-label={`Groups for ${student.name}`}
+                            disabled={groups.length === 0 || isSaving}
+                            multiple
+                            onChange={(event) => {
+                              const groupIds = selectedGroupIds(event.currentTarget)
+                              setPendingSelections((current) => ({
+                                ...current,
+                                [student.id]: groupIds,
+                              }))
+                            }}
+                            size={Math.min(Math.max(groups.length, 2), 5)}
+                            value={selected.map(String)}
+                          >
+                            {groups.map((group) => (
+                              <option key={group.id} value={group.id}>
+                                {group.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="student-actions">
+                          <button
+                            className="primary-button compact-button"
+                            disabled={isSaving || selected.length === 0}
+                            onClick={() => void approveStudent(student)}
+                            type="button"
+                          >
+                            {isSaving ? 'Saving…' : 'Approve'}
+                          </button>
+                          <button
+                            className="danger-button"
+                            disabled={isSaving}
+                            onClick={() => void rejectStudent(student)}
+                            type="button"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+              {groups.length === 0 && students.pending_approval.length > 0 && (
+                <p className="students-help">
+                  Create a group before approving students.
+                </p>
+              )}
+            </section>
+
+            <section className="student-section" aria-labelledby="active-students-heading">
+              <div className="group-list-heading">
+                <h2 id="active-students-heading">Active students</h2>
+                <span>{students.active.length}</span>
+              </div>
+              {students.active.length === 0 ? (
+                <p className="groups-empty">No active students yet.</p>
+              ) : (
+                <div className="active-students-table-wrap">
+                  <table className="active-students-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Student</th>
+                        <th scope="col">Groups</th>
+                        <th scope="col">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {students.active.map((student) => {
+                        const selected = activeSelections[student.id] ?? []
+                        const isSaving = savingStudentId === student.id
+                        return (
+                          <tr key={student.id}>
+                            <td>
+                              <strong>{student.name}</strong>
+                              <span className="student-email">{student.email}</span>
+                            </td>
+                            <td>
+                              <label className="student-group-select">
+                                <span className="visually-hidden">Groups for {student.name}</span>
+                                <select
+                                  aria-label={`Groups for ${student.name}`}
+                                  disabled={groups.length === 0 || isSaving}
+                                  multiple
+                                  onChange={(event) => {
+                                    const groupIds = selectedGroupIds(event.currentTarget)
+                                    setActiveSelections((current) => ({
+                                      ...current,
+                                      [student.id]: groupIds,
+                                    }))
+                                  }}
+                                  size={Math.min(Math.max(groups.length, 2), 5)}
+                                  value={selected.map(String)}
+                                >
+                                  {groups.map((group) => (
+                                    <option key={group.id} value={group.id}>
+                                      {group.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            </td>
+                            <td>
+                              <div className="student-actions">
+                                <button
+                                  className="primary-button compact-button"
+                                  disabled={isSaving}
+                                  onClick={() => void saveActiveGroups(student)}
+                                  type="button"
+                                >
+                                  {isSaving ? 'Saving…' : 'Save groups'}
+                                </button>
+                                <button
+                                  className="danger-button"
+                                  disabled={isSaving}
+                                  onClick={() => void removeStudent(student)}
+                                  type="button"
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {groups.length === 0 && students.active.length > 0 && (
+                <p className="students-help">No groups exist. Create one to assign students.</p>
+              )}
+            </section>
+
+            <section
+              className="student-section unverified-section"
+              aria-labelledby="unverified-students-heading"
+            >
+              <div className="group-list-heading">
+                <h2 id="unverified-students-heading">Email not verified</h2>
+                <span>{students.unverified.length}</span>
+              </div>
+              {students.unverified.length === 0 ? (
+                <p className="groups-empty">No students are waiting to verify their email.</p>
+              ) : (
+                <ul className="unverified-student-list">
+                  {students.unverified.map((student) => (
+                    <li key={student.id}>
+                      <span>{student.name}</span>
+                      <span>{student.email}</span>
+                      <span>Email verification pending</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </>
+        )}
+      </section>
+    </main>
+  )
+}
+
 function App() {
   return (
     <Routes>
@@ -978,6 +1509,14 @@ function App() {
         }
       />
       <Route
+        path="/admin/students"
+        element={
+          <ProtectedRoute allow={(user) => user.role === 'SUPER_ADMIN' || user.role === 'ADMIN'}>
+            <AdminStudentsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/student"
         element={
           <ProtectedRoute allow={(user) => user.role === 'STUDENT' && user.status === 'ACTIVE'}>
@@ -994,7 +1533,8 @@ function App() {
           <ProtectedRoute allow={(user) => user.role === 'STUDENT' && user.status === 'PENDING_APPROVAL'}>
             <StatusPage
               heading="You’re in the queue."
-              detail="Email verified. Your account is waiting for admin approval."
+              detail="Your email is verified. An administrator will review your account, and we’ll check for updates automatically every 15 seconds."
+              pollForApproval
             />
           </ProtectedRoute>
         }

@@ -62,6 +62,16 @@ under `/api/learning/groups/`: admins can list, create, rename, and delete
 groups. Group lists include each group's student count; deleting a group with
 assigned students returns HTTP 409 until those students are removed.
 
+### Admin student management
+
+Admins can review verified applications, assign groups, approve or reject
+students, update group assignments for active students, and mark an active
+student as rejected from `/admin/students`. Unverified accounts appear in a
+separate read-only list. Approval requires at least one group and sends the
+student their assigned group names by email. The admin navigation badge shows
+the number of verified students awaiting approval. Students on `/waiting`
+recheck their approval status every 15 seconds.
+
 ## Frontend setup
 
 ```powershell
