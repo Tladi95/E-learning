@@ -2,9 +2,8 @@ import re
 
 from rest_framework import serializers
 
+from learning.constants import MAX_FILE_SIZE_BYTES
 from learning.models import Material, MaterialFile, StudentGroup
-
-MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024 * 1024
 
 FILE_TYPE_BY_EXTENSION = {
     ".mp4": "video/mp4",
@@ -52,7 +51,7 @@ def normalize_file_details(file_name, file_type, size_bytes):
         )
     if size_bytes > MAX_FILE_SIZE_BYTES:
         raise serializers.ValidationError(
-            {"size_bytes": "Files must be 2 GB or smaller."}
+            {"size_bytes": "Files must be 50 MB or smaller."}
         )
     if size_bytes < 1:
         raise serializers.ValidationError({"size_bytes": "The file cannot be empty."})

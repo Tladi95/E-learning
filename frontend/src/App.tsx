@@ -1138,7 +1138,8 @@ type MaterialUploadDraft = {
 
 type SignedMaterialUpload = MaterialUploadDraft & {
   upload_url: string
-  fields: Record<string, string>
+  upload_method: 'PUT'
+  upload_headers: Record<string, string>
 }
 
 type FileUploadProgress = {
@@ -1149,7 +1150,7 @@ type FileUploadProgress = {
 
 const MATERIAL_FILE_ACCEPT =
   '.mp4,.mov,.webm,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.jpg,.jpeg,.png,.gif,.webp,.bmp,.tif,.tiff,.zip'
-const MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024 * 1024
+const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024
 
 function formatFileSize(sizeBytes: number): string {
   if (sizeBytes < 1024) return `${sizeBytes} B`
@@ -1170,7 +1171,10 @@ function uploadToStorage(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest()
-    request.open('POST', signedUpload.upload_url)
+    request.open(signedUpload.upload_method, signedUpload.upload_url)
+    Object.entries(signedUpload.upload_headers).forEach(([name, value]) => {
+      request.setRequestHeader(name, value)
+    })
     request.upload.addEventListener('progress', (event) => {
       if (event.lengthComputable) {
         onProgress(Math.round((event.loaded / event.total) * 100))
@@ -1182,7 +1186,7 @@ function uploadToStorage(
       } else {
         reject(
           new Error(
-            `Storage upload failed (${request.status}). Check the S3/R2 bucket CORS settings and try again.`,
+            `Storage upload failed (${request.status}). Check the storage bucket CORS settings and try again.`,
           ),
         )
       }
@@ -1190,19 +1194,14 @@ function uploadToStorage(
     request.addEventListener('error', () => {
       reject(
         new Error(
-          'Could not reach file storage. Check the S3/R2 bucket CORS settings and your connection.',
+          'Could not reach file storage. Check the storage bucket CORS settings and your connection.',
         ),
       )
     })
     request.addEventListener('abort', () => {
       reject(new Error('The file upload was cancelled.'))
     })
-    const formData = new FormData()
-    Object.entries(signedUpload.fields).forEach(([name, value]) => {
-      formData.append(name, value)
-    })
-    formData.append('file', file)
-    request.send(formData)
+    request.send(file)
   })
 }
 
@@ -1331,7 +1330,7 @@ function AdminMaterialCard({
       return
     }
     if (filesToAdd.some((file) => file.size > MAX_FILE_SIZE_BYTES)) {
-      report('Each file must be 2 GB or smaller.')
+      report('Each file must be 50 MB or smaller.')
       return
     }
     setWorking(true)
@@ -1525,7 +1524,7 @@ function AdminMaterialCard({
 
       <div className="material-add-files">
         <label className="form-field" htmlFor={`material-add-files-${material.id}`}>
-          <span>Add files (up to 2 GB each)</span>
+          <span>Add files (up to 50 MB each)</span>
           <input
             accept={MATERIAL_FILE_ACCEPT}
             id={`material-add-files-${material.id}`}
@@ -1645,7 +1644,7 @@ function AdminMaterialsPage() {
       return
     }
     if (selectedFiles.some((file) => file.size > MAX_FILE_SIZE_BYTES)) {
-      report('Each file must be 2 GB or smaller.')
+      report('Each file must be 50 MB or smaller.')
       return
     }
     setSaving(true)
@@ -1727,7 +1726,7 @@ function AdminMaterialsPage() {
         <form className="material-create-form" onSubmit={createMaterial}>
           <div className="material-form-heading">
             <h2>Create a material</h2>
-            <p>Files upload directly to secure file storage. Each file may be up to 2 GB.</p>
+            <p>Files upload directly to secure file storage. Each file may be up to 50 MB.</p>
           </div>
           <div className="material-form-fields">
             <label className="form-field" htmlFor="material-kind">
@@ -1792,12 +1791,12 @@ function AdminMaterialsPage() {
                       progress: 0,
                       status:
                         file.size > MAX_FILE_SIZE_BYTES
-                          ? 'Over 2 GB limit'
+                          ? 'Over 50 MB limit'
                           : 'Waiting',
                     })),
                   )
                   if (files.some((file) => file.size > MAX_FILE_SIZE_BYTES)) {
-                    report('Each file must be 2 GB or smaller.')
+                    report('Each file must be 50 MB or smaller.')
                   }
                 }}
                 ref={fileInput}

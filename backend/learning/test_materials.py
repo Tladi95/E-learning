@@ -1,6 +1,5 @@
-import base64
-import json
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 from rest_framework.test import APITestCase
 from django.test import override_settings
@@ -59,17 +58,14 @@ class AdminMaterialApiTests(APITestCase):
         self.client.force_login(self.admin)
         with patch(
             "learning.material_views.create_upload_url",
-            return_value={
-                "url": "https://storage.example/upload",
-                "fields": {"Content-Type": "application/pdf"},
-            },
+            return_value="https://storage.example/upload",
         ) as create_upload_url:
             response = self.client.post(
                 SIGN_URL,
                 {
                     "file_name": "lecture.pdf",
                     "file_type": "application/pdf",
-                    "size_bytes": 1024,
+                    "size_bytes": MAX_FILE_SIZE_BYTES,
                 },
                 format="json",
             )
@@ -78,15 +74,21 @@ class AdminMaterialApiTests(APITestCase):
         self.assertTrue(response.data["file_key"].startswith(f"materials/{self.admin.pk}/"))
         self.assertEqual(response.data["file_type"], "application/pdf")
         self.assertEqual(
-            response.data["fields"],
+            response.data["upload_url"],
+            "https://storage.example/upload",
+        )
+        self.assertEqual(response.data["upload_method"], "PUT")
+        self.assertEqual(
+            response.data["upload_headers"],
             {"Content-Type": "application/pdf"},
         )
         create_upload_url.assert_called_once_with(
             response.data["file_key"],
             "application/pdf",
+            MAX_FILE_SIZE_BYTES,
         )
 
-    def test_signing_rejects_unsupported_mime_and_files_over_two_gb(self):
+    def test_signing_rejects_unsupported_mime_and_files_over_50_mb(self):
         self.client.force_login(self.admin)
         with patch("learning.material_views.create_upload_url") as create_upload_url:
             unsupported = self.client.post(
@@ -143,17 +145,24 @@ class AdminMaterialApiTests(APITestCase):
         url = create_upload_url(
             "materials/1/0123456789abcdef0123456789abcdef/lesson.pdf",
             "application/pdf",
+            MAX_FILE_SIZE_BYTES,
         )
 
-        self.assertIn("objects.example.test/learning-tests", url["url"])
-        self.assertIn("x-amz-signature", url["fields"])
-        self.assertEqual(url["fields"]["key"], "materials/1/0123456789abcdef0123456789abcdef/lesson.pdf")
-        policy = json.loads(
-            base64.b64decode(url["fields"]["policy"]).decode("utf-8")
+        parsed_url = urlparse(url)
+        self.assertIn(
+            "objects.example.test/learning-tests",
+            f"{parsed_url.netloc}{parsed_url.path}",
+        )
+        query = parse_qs(parsed_url.query)
+        self.assertIn("X-Amz-Signature", query)
+        signed_headers = query["X-Amz-SignedHeaders"][0].split(";")
+        self.assertIn(
+            "content-length",
+            signed_headers,
         )
         self.assertIn(
-            ["content-length-range", 1, MAX_FILE_SIZE_BYTES],
-            policy["conditions"],
+            "content-type",
+            signed_headers,
         )
 
     @patch(

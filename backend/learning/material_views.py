@@ -87,15 +87,20 @@ class MaterialUploadSigningView(APIView):
             f"{uploaded_file['file_name']}"
         )
         try:
-            upload = create_upload_url(file_key, uploaded_file["file_type"])
+            upload = create_upload_url(
+                file_key,
+                uploaded_file["file_type"],
+                uploaded_file["size_bytes"],
+            )
         except (StorageNotConfigured, StorageOperationError) as exc:
             _handle_storage_error(exc)
         return Response(
             {
                 **uploaded_file,
                 "file_key": file_key,
-                "upload_url": upload["url"],
-                "fields": upload["fields"],
+                "upload_url": upload,
+                "upload_method": "PUT",
+                "upload_headers": {"Content-Type": uploaded_file["file_type"]},
             }
         )
 

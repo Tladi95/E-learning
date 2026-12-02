@@ -29,17 +29,17 @@ def _storage():
     return S3Storage()
 
 
-def create_upload_url(file_key, file_type):
+def create_upload_url(file_key, file_type, size_bytes):
     storage = _storage()
     try:
-        return storage.connection.meta.client.generate_presigned_post(
-            Bucket=storage.bucket_name,
-            Key=file_key,
-            Fields={"Content-Type": file_type},
-            Conditions=[
-                {"Content-Type": file_type},
-                ["content-length-range", 1, 2 * 1024 * 1024 * 1024],
-            ],
+        return storage.connection.meta.client.generate_presigned_url(
+            "put_object",
+            Params={
+                "Bucket": storage.bucket_name,
+                "Key": file_key,
+                "ContentType": file_type,
+                "ContentLength": size_bytes,
+            },
             ExpiresIn=settings.AWS_S3_UPLOAD_URL_TTL,
         )
     except (BotoCoreError, ClientError) as exc:

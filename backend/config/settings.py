@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "storages",
+    "anymail",
     "accounts",
     "learning",
 ]
@@ -175,9 +176,10 @@ EMAIL_BACKEND = env(
     default=(
         "django.core.mail.backends.console.EmailBackend"
         if DEBUG
-        else "django.core.mail.backends.smtp.EmailBackend"
+        else "anymail.backends.resend.EmailBackend"
     ),
 )
+RESEND_API_KEY = env("RESEND_API_KEY", default="")
 EMAIL_HOST = env("EMAIL_HOST", default="smtp.gmail.com")
 EMAIL_PORT = env.int("EMAIL_PORT", default=587)
 EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")

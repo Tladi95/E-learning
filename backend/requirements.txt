@@ -2,6 +2,7 @@ Django>=5.2,<6.0
 djangorestframework>=3.16,<4.0
 django-environ>=0.12,<1.0
 django-cors-headers>=4.7,<5.0
+django-anymail>=14.0,<15.0
 django-storages[s3]>=1.14.6,<2.0
 boto3>=1.35,<2.0
 gunicorn>=23,<24
