@@ -299,9 +299,7 @@ function IntroSplash() {
 }
 
 function HomeRedirect() {
-  const { user, loading } = useAuth()
-  if (loading) return <LoadingPage />
-  return user ? <Navigate to={destinationFor(user)} replace /> : <IntroSplash />
+  return <IntroSplash />
 }
 
 function ProtectedRoute({
