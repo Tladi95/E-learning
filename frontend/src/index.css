@@ -114,6 +114,18 @@ input:focus-visible {
   line-height: 1.7;
 }
 
+.intro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.intro-actions a {
+  min-width: 170px;
+  text-decoration: none;
+}
+
 .intro-tagline {
   margin: 0;
   color: rgb(255 255 255 / 80%);
@@ -1556,6 +1568,14 @@ input:focus-visible {
   .intro-panel .brand-logo {
     width: 96px;
     height: 96px;
+  }
+
+  .intro-actions {
+    flex-direction: column;
+  }
+
+  .intro-actions a {
+    width: 100%;
   }
 
   .auth-page {

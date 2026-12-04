@@ -272,15 +272,6 @@ function destinationFor(user: AuthUser): string {
 }
 
 function IntroSplash() {
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      navigate('/login', { replace: true })
-    }, 2000)
-    return () => window.clearTimeout(timer)
-  }, [navigate])
-
   return (
     <main className="intro-page">
       <section className="intro-panel">
@@ -291,6 +282,20 @@ function IntroSplash() {
           <p>
             Your next idea, new skill, and big opportunity starts right here.
           </p>
+          <div className="intro-actions">
+            <Link
+              className="primary-button"
+              to="/login?account=STUDENT"
+            >
+              Student sign in
+            </Link>
+            <Link
+              className="secondary-button"
+              to="/login?account=ADMIN"
+            >
+              Admin sign in
+            </Link>
+          </div>
         </div>
         <p className="intro-tagline">A brighter way to learn, together.</p>
       </section>
@@ -326,7 +331,10 @@ function ProtectedRoute({
 }
 
 function LoginPage() {
-  const [accountType, setAccountType] = useState<'ADMIN' | 'STUDENT'>('STUDENT')
+  const [searchParams] = useSearchParams()
+  const [accountType, setAccountType] = useState<'ADMIN' | 'STUDENT'>(() =>
+    searchParams.get('account')?.toUpperCase() === 'ADMIN' ? 'ADMIN' : 'STUDENT',
+  )
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
