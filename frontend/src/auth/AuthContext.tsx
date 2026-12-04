@@ -13,7 +13,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [authError, setAuthError] = useState<string | null>(null)
 
-  const refresh = useCallback(async () => {
+  const refresh =  useCallback(async () => {
     const result = await apiRequest<{ user: AuthUser | null }>('me/')
     setUser(result.user)
     return result.user
