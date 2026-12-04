@@ -345,6 +345,10 @@ input:focus-visible {
   font-weight: 650;
 }
 
+.form-field-control {
+  position: relative;
+}
+
 .form-field input {
   width: 100%;
   height: 46px;
@@ -357,6 +361,31 @@ input:focus-visible {
   font-size: 14px;
   font-weight: 450;
   transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.form-field-control.has-password-toggle input {
+  padding-right: 48px;
+}
+
+.password-visibility-toggle {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.password-visibility-toggle:hover {
+  color: var(--brand-dark);
 }
 
 .form-field input:focus {
