@@ -180,6 +180,10 @@ EMAIL_BACKEND = env(
     ),
 )
 RESEND_API_KEY = env("RESEND_API_KEY", default="")
+EMAILJS_SERVICE_ID = env("EMAILJS_SERVICE_ID", default="")
+EMAILJS_TEMPLATE_ID = env("EMAILJS_TEMPLATE_ID", default="")
+EMAILJS_PUBLIC_KEY = env("EMAILJS_PUBLIC_KEY", default="")
+EMAILJS_PRIVATE_KEY = env("EMAILJS_PRIVATE_KEY", default="")
 EMAIL_HOST = env("EMAIL_HOST", default="smtp.gmail.com")
 EMAIL_PORT = env.int("EMAIL_PORT", default=587)
 EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")

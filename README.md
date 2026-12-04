@@ -53,10 +53,10 @@ The authentication API is under `/api/auth/`. It uses Django sessions with
 CSRF-protected requests; the Vite development server proxies `/api/` to Django.
 Student accounts must verify their email before signing in, then wait for
 admin approval. The development email backend can be set to Django's console
-backend to print verification and reset links in the Django terminal. To send
-real messages, configure `EMAIL_BACKEND` as Django's SMTP backend and set
-`EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
-`EMAIL_USE_TLS`, and `DEFAULT_FROM_EMAIL` in `backend/.env`.
+backend to print verification and reset links in the Django terminal. Render
+Free blocks SMTP, so configure EmailJS through Django's server-side backend for
+deployed email. The connected Gmail service is suitable only for testing and
+very low volume; use a transactional provider for production.
 
 Authentication screens include student sign-up, admin/student sign-in, email
 verification and resend, invited-admin acceptance, password reset, and
@@ -136,7 +136,7 @@ npm run dev
 
 Run `npm run build` to type-check and create a production build.
 
-## Production deployment: Render, Neon, Supabase Storage, and Resend
+## Production deployment: Render, Neon, Supabase Storage, and EmailJS
 
 Use two Render services: a Django **Web Service** for the API and a **Static
 Site** for the Vite frontend. Gunicorn runs Django; WhiteNoise serves Django's
@@ -173,7 +173,7 @@ direct navigation and refresh.
 ### Production environment variables
 
 Set these on the Render API service. Replace example domains and values with
-those shown by your Render, Neon, Supabase, and Resend dashboards.
+those shown by your Render, Neon, Supabase, and EmailJS dashboards.
 
 | Variable | Production value |
 |---|---|
@@ -198,9 +198,12 @@ those shown by your Render, Neon, Supabase, and Resend dashboards.
 | `AWS_S3_ADDRESSING_STYLE` | `path` |
 | `AWS_S3_UPLOAD_URL_TTL` | `900` seconds. Uploads use signed `PUT` URLs. |
 | `AWS_S3_DOWNLOAD_URL_TTL` | `600` seconds (10 minutes). |
-| `EMAIL_BACKEND` | `anymail.backends.resend.EmailBackend` (HTTPS API; Render Free blocks outbound SMTP). |
-| `RESEND_API_KEY` | Resend API key with sending access only; treat as a secret. |
-| `DEFAULT_FROM_EMAIL` | Verified sender, for example `Okuhle Digital <no-reply@example.com>`. |
+| `EMAIL_BACKEND` | `accounts.email_backends.EmailJSBackend` for EmailJS; Render Free blocks outbound SMTP. |
+| `EMAILJS_SERVICE_ID` | EmailJS service ID connected to the sending account. |
+| `EMAILJS_TEMPLATE_ID` | EmailJS template ID; configure its dynamic fields as described below. |
+| `EMAILJS_PUBLIC_KEY` | EmailJS public key. |
+| `EMAILJS_PRIVATE_KEY` | EmailJS private key; treat as a secret and keep it only in Render. |
+| `DEFAULT_FROM_EMAIL` | Django sender setting; the actual From address is configured by the EmailJS service/template. |
 | `SUPER_ADMIN_NAME` | One-time management-command input; not needed by the running service afterward. |
 | `SUPER_ADMIN_EMAIL` | One-time owner email; not needed by the running service afterward. |
 | `SUPER_ADMIN_PASSWORD` | One-time secret for `create_super_admin`; remove it after the command succeeds. |
@@ -228,11 +231,17 @@ Never put production credentials in Git or a committed `.env` file.
    Configure bucket CORS for the deployed frontend origin, methods `PUT`,
    `GET`, and `HEAD`, and headers `Content-Type` and `Range`. Expose `ETag`,
    `Accept-Ranges`, `Content-Range`, and `Content-Length` for browser previews.
-3. Use Resend's Free plan for email (currently 3,000 emails/month, limited to
-   100/day). Render Free blocks outbound SMTP, so Django uses Anymail to call
-   Resend's HTTPS API. Create a Resend API key with sending access only and set
-   it as `RESEND_API_KEY` in Render. Verify the sender domain before sending to
-   students; never use the onboarding-only sender for production.
+3. For initial low-volume email testing, connect Gmail in EmailJS and create a
+   template with `{{to_email}}` as **To Email**, `{{cc_email}}` as **Cc Email**,
+   `{{bcc_email}}` as **Bcc Email**, `{{subject}}` as **Subject**, and
+   `{{message}}` as the plain-text body. Set Render's `EMAIL_BACKEND` to
+   `accounts.email_backends.EmailJSBackend`, then add `EMAILJS_SERVICE_ID`,
+   `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, and `EMAILJS_PRIVATE_KEY` as
+   environment variables. EmailJS's free plan allows 200 requests per month
+   and its API is limited to one request per second. Personal Gmail services
+   are intended for development or very low volume; switch to a transactional
+   provider such as Resend before relying on verification emails in production.
+   Never put EmailJS keys in the frontend.
 4. Deploy the API and Static Site. To create the initial super admin without
    Render Shell access, run the management command locally from `backend`,
    with the production database URL and one-time owner values set only in your
@@ -264,10 +273,10 @@ HTTPS redirects enabled; update `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`,
 Custom domains are optional: Render provides HTTPS service URLs ending in
 `onrender.com`.
 
-In Resend, add and verify the sender domain. Copy the exact DNS records
-supplied by Resend into the domain's authoritative DNS provider; do not guess
-or reuse another domain's values. Keep a single SPF record for the domain,
-merging provider includes with any existing SPF policy. Add a DMARC TXT record
-at `_dmarc` (start with `p=none` and a reporting address), verify SPF/DKIM in
-Resend, then gradually tighten DMARC after monitoring reports. Set
-`DEFAULT_FROM_EMAIL` to an address at the verified domain.
+For production transactional email, add and verify the sender domain with the
+selected email provider. Copy the exact DNS records supplied by that provider
+into the domain's authoritative DNS provider; do not guess or reuse another
+domain's values. Keep a single SPF record for the domain, merging provider
+includes with any existing SPF policy. Add a DMARC TXT record at `_dmarc`
+(start with `p=none` and a reporting address), verify SPF/DKIM, then gradually
+tighten DMARC after monitoring reports.

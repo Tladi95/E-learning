@@ -1,20 +1,23 @@
 import hashlib
+import json
 import os
 import re
 from datetime import timedelta
 from unittest.mock import patch
 
 from django.core import mail
+from django.core.exceptions import ImproperlyConfigured
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase, APIRequestFactory
 from django.test import TestCase
 
+from accounts.email_backends import EmailJSBackend
 from accounts.models import PendingSuperAdminChange, User
 from accounts.permissions import IsActiveStudent, IsAdmin, IsSuperAdmin
 from accounts.services import issue_email_token
@@ -22,6 +25,70 @@ from learning.models import AuditLog, EmailToken
 
 AUTH_URL = "/api/auth/"
 SUPER_ADMIN_ADMINS_URL = f"{AUTH_URL}super-admin/admins/"
+
+
+@override_settings(
+    EMAILJS_SERVICE_ID="service_test",
+    EMAILJS_TEMPLATE_ID="template_test",
+    EMAILJS_PUBLIC_KEY="public_test",
+    EMAILJS_PRIVATE_KEY="private_test",
+)
+class EmailJSBackendTests(SimpleTestCase):
+    @patch("accounts.email_backends.urlopen")
+    def test_sends_template_data_to_emailjs(self, mock_urlopen):
+        mock_response = mock_urlopen.return_value.__enter__.return_value
+        mock_response.status = 200
+        message = mail.EmailMessage(
+            "Verify account",
+            "Please verify your email.",
+            to=["student@example.com"],
+            bcc=["admin@example.com"],
+        )
+
+        sent = EmailJSBackend().send_messages([message])
+
+        self.assertEqual(sent, 1)
+        request = mock_urlopen.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["service_id"], "service_test")
+        self.assertEqual(payload["template_id"], "template_test")
+        self.assertEqual(payload["user_id"], "public_test")
+        self.assertEqual(payload["accessToken"], "private_test")
+        self.assertEqual(
+            payload["template_params"],
+            {
+                "to_email": "student@example.com",
+                "cc_email": "",
+                "bcc_email": "admin@example.com",
+                "subject": "Verify account",
+                "message": "Please verify your email.",
+            },
+        )
+
+    @patch("accounts.email_backends.urlopen")
+    def test_raises_delivery_error_for_http_failure(self, mock_urlopen):
+        from urllib.error import HTTPError
+
+        mock_urlopen.side_effect = HTTPError(
+            "https://api.emailjs.com/api/v1.0/email/send",
+            429,
+            "Rate limit",
+            {},
+            None,
+        )
+        message = mail.EmailMessage(
+            "Verify account",
+            "Please verify your email.",
+            to=["student@example.com"],
+        )
+
+        with self.assertRaisesRegex(OSError, "HTTP status 429"):
+            EmailJSBackend().send_messages([message])
+
+    @override_settings(EMAILJS_PRIVATE_KEY="")
+    def test_requires_private_key(self):
+        with self.assertRaises(ImproperlyConfigured):
+            EmailJSBackend()
 
 
 class SuperAdminTests(TestCase):
