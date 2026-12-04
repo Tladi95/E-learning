@@ -208,6 +208,10 @@ those shown by your Render, Neon, Supabase, and EmailJS dashboards.
 | `SUPER_ADMIN_EMAIL` | One-time owner email; not needed by the running service afterward. |
 | `SUPER_ADMIN_PASSWORD` | One-time secret for `create_super_admin`; remove it after the command succeeds. |
 
+Production session and CSRF cookies use `SameSite=None; Secure` because the
+frontend and API are on separate origins. Keep both services on HTTPS and list
+the frontend origins in the CORS and CSRF allowlists above.
+
 Render supplies `PORT`; do not set it manually. Set `VITE_API_BASE_URL` on the
 Static Site to the API origin. The one-time `create_super_admin` command also
 needs `SUPER_ADMIN_NAME`, `SUPER_ADMIN_EMAIL`, and `SUPER_ADMIN_PASSWORD`;

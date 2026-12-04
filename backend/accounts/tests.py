@@ -5,6 +5,7 @@ import re
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core import mail
 from django.core.exceptions import ImproperlyConfigured
 from django.core.cache import cache
@@ -785,6 +786,16 @@ class RoleEndpointTests(APITestCase):
 
 
 class CsrfProtectionTests(TestCase):
+    def test_auth_cookies_allow_cross_origin_production_requests(self):
+        expected_samesite = "Lax" if settings.DEBUG else "None"
+        csrf_response = self.client.get(f"{AUTH_URL}csrf/")
+        csrf_cookie = csrf_response.cookies["csrftoken"]
+
+        self.assertEqual(settings.SESSION_COOKIE_SAMESITE, expected_samesite)
+        self.assertEqual(settings.CSRF_COOKIE_SAMESITE, expected_samesite)
+        self.assertEqual(csrf_cookie["samesite"], expected_samesite)
+        self.assertEqual(bool(csrf_cookie["secure"]), not settings.DEBUG)
+
     @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
     def test_anonymous_signup_requires_csrf_token(self):
         cache.clear()
