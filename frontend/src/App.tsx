@@ -99,19 +99,71 @@ function Field({
   minLength?: number
 }) {
   const id = label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+  const [passwordVisible, setPasswordVisible] = useState(false)
+  const isPassword = type === 'password'
+
   return (
-    <label className="form-field" htmlFor={id}>
-      <span>{label}</span>
-      <input
-        id={id}
-        type={type}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        autoComplete={autoComplete}
-        required={required}
-        minLength={minLength}
-      />
-    </label>
+    <div className="form-field">
+      <label htmlFor={id}>{label}</label>
+      <div
+        className={`form-field-control${isPassword ? ' has-password-toggle' : ''}`}
+      >
+        <input
+          id={id}
+          type={isPassword && passwordVisible ? 'text' : type}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          autoComplete={autoComplete}
+          required={required}
+          minLength={minLength}
+        />
+        {isPassword && (
+          <button
+            aria-label={passwordVisible ? 'Hide password' : 'Show password'}
+            aria-pressed={passwordVisible}
+            className="password-visibility-toggle"
+            onClick={() => setPasswordVisible((visible) => !visible)}
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              fill="none"
+              height="20"
+              viewBox="0 0 24 24"
+              width="20"
+            >
+              {passwordVisible ? (
+                <>
+                  <path
+                    d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A11 11 0 0 1 12 4.5c5.5 0 9 5.5 9 5.5a15.8 15.8 0 0 1-3.1 3.7M6.6 6.6A15.8 15.8 0 0 0 3 10s3.5 5.5 9 5.5c.8 0 1.6-.1 2.4-.3"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.8"
+                  />
+                </>
+              ) : (
+                <>
+                  <path
+                    d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"
+                    stroke="currentColor"
+                    strokeLinejoin="round"
+                    strokeWidth="1.8"
+                  />
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="3"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                  />
+                </>
+              )}
+            </svg>
+          </button>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -219,10 +271,37 @@ function destinationFor(user: AuthUser): string {
   return '/login'
 }
 
+function IntroSplash() {
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      navigate('/login', { replace: true })
+    }, 2000)
+    return () => window.clearTimeout(timer)
+  }, [navigate])
+
+  return (
+    <main className="intro-page">
+      <section className="intro-panel">
+        <Brand />
+        <div className="intro-copy">
+          <span className="eyebrow">Welcome back</span>
+          <h1>Learning that moves you forward.</h1>
+          <p>
+            Your next idea, new skill, and big opportunity starts right here.
+          </p>
+        </div>
+        <p className="intro-tagline">A brighter way to learn, together.</p>
+      </section>
+    </main>
+  )
+}
+
 function HomeRedirect() {
   const { user, loading } = useAuth()
   if (loading) return <LoadingPage />
-  return <Navigate to={user ? destinationFor(user) : '/login'} replace />
+  return user ? <Navigate to={destinationFor(user)} replace /> : <IntroSplash />
 }
 
 function ProtectedRoute({
@@ -349,11 +428,12 @@ function LoginPage() {
           {busy ? 'Signing in…' : `Sign in as ${accountType === 'ADMIN' ? 'admin' : 'student'}`}
         </button>
       </form>
-      {accountType === 'STUDENT' && (
-        <p className="form-switch">
-          New to Okuhle Digital? <Link to="/signup">Create a student account</Link>
-        </p>
-      )}
+      <p
+        className={`form-switch${accountType === 'ADMIN' ? ' form-switch-hidden' : ''}`}
+        aria-hidden={accountType === 'ADMIN'}
+      >
+        New to Okuhle Digital? <Link to="/signup">Create a student account</Link>
+      </p>
     </AuthLayout>
   )
 }
