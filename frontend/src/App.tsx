@@ -219,10 +219,37 @@ function destinationFor(user: AuthUser): string {
   return '/login'
 }
 
+function IntroSplash() {
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      navigate('/login', { replace: true })
+    }, 2000)
+    return () => window.clearTimeout(timer)
+  }, [navigate])
+
+  return (
+    <main className="intro-page">
+      <section className="intro-panel">
+        <Brand />
+        <div className="intro-copy">
+          <span className="eyebrow">Welcome back</span>
+          <h1>Learning that moves you forward.</h1>
+          <p>
+            Your next idea, new skill, and big opportunity starts right here.
+          </p>
+        </div>
+        <p className="intro-tagline">A brighter way to learn, together.</p>
+      </section>
+    </main>
+  )
+}
+
 function HomeRedirect() {
   const { user, loading } = useAuth()
   if (loading) return <LoadingPage />
-  return <Navigate to={user ? destinationFor(user) : '/login'} replace />
+  return user ? <Navigate to={destinationFor(user)} replace /> : <IntroSplash />
 }
 
 function ProtectedRoute({
@@ -349,11 +376,12 @@ function LoginPage() {
           {busy ? 'Signing in…' : `Sign in as ${accountType === 'ADMIN' ? 'admin' : 'student'}`}
         </button>
       </form>
-      {accountType === 'STUDENT' && (
-        <p className="form-switch">
-          New to Okuhle Digital? <Link to="/signup">Create a student account</Link>
-        </p>
-      )}
+      <p
+        className={`form-switch${accountType === 'ADMIN' ? ' form-switch-hidden' : ''}`}
+        aria-hidden={accountType === 'ADMIN'}
+      >
+        New to Okuhle Digital? <Link to="/signup">Create a student account</Link>
+      </p>
     </AuthLayout>
   )
 }
