@@ -61,7 +61,7 @@ class EmailJSBackendTests(SimpleTestCase):
                 "cc_email": "",
                 "bcc_email": "admin@example.com",
                 "subject": "Verify account",
-                "message": "Please verify your email.",
+                "message_body": "Please verify your email.",
             },
         )
 

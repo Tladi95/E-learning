@@ -234,7 +234,7 @@ Never put production credentials in Git or a committed `.env` file.
 3. For initial low-volume email testing, connect Gmail in EmailJS and create a
    template with `{{to_email}}` as **To Email**, `{{cc_email}}` as **Cc Email**,
    `{{bcc_email}}` as **Bcc Email**, `{{subject}}` as **Subject**, and
-   `{{message}}` as the plain-text body. Set Render's `EMAIL_BACKEND` to
+   `{{message_body}}` as the plain-text body. Set Render's `EMAIL_BACKEND` to
    `accounts.email_backends.EmailJSBackend`, then add `EMAILJS_SERVICE_ID`,
    `EMAILJS_TEMPLATE_ID`, `EMAILJS_PUBLIC_KEY`, and `EMAILJS_PRIVATE_KEY` as
    environment variables. EmailJS's free plan allows 200 requests per month

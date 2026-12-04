@@ -51,7 +51,7 @@ class EmailJSBackend(BaseEmailBackend):
                 "cc_email": ", ".join(message.cc),
                 "bcc_email": ", ".join(message.bcc),
                 "subject": message.subject,
-                "message": message.body,
+                "message_body": message.body,
             },
         }
         request = Request(
